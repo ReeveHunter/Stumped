@@ -65,8 +65,10 @@ The Game Boy has only D-pad, A, B, Start and Select: no X, Y, L or R. A first dr
 ## Levels
 
 - **Built-in sets:** all of Microban I–IV and Sasquatch I–XII, credited to David W. Skinner exactly as in
-  the README. A build-time tool (Python, like `tools/art.py`) packs the `levels/*.txt` files into ROM with
-  simple run-length compression and precomputes the dead squares.
+  the README, and our own **Wild Wood**. `tools/pack_levels.py` (done) packs the `levels/*.txt` files into
+  ROM, about 67 KB for all 1,193 levels; the core works out the dead squares when a level loads.
+- **No Endless Wild:** growing a level takes megabytes of memory and a fast processor. Wild Wood, chosen
+  from the same generator, stands in for it.
 - **Shared format with the level maker (done):** level codes are capped at 20 x 16 (one screen at 8 px
   squares), use Crockford base-32 letters and digits (no I, L, O, U), and end in a 10-bit checksum. The
   format is a bit stream: version, width, height, then the squares with short prefix codes and run lengths
@@ -149,8 +151,8 @@ Same sound hardware on DMG and GBC: two pulse channels, one wave channel, one no
 
 ## Steps
 
-0. **Shared core** (see [docs/NES.md](NES.md#shared-core)): moves, undo, stuck checks, levels and codes in
-   plain C that the Game Boy, NES and C64 versions all use.
+0. **Shared core (done):** moves, undo, stuck checks, levels and codes in plain C that the Game Boy, NES and
+   C64 versions all use (see [docs/NES.md](NES.md#shared-core)).
 1. **Sound test:** a few bars of the generative music on Game Boy channels, to judge the chord-wave pad.
 2. **Prototype:** one level with hedges, one animal, pushing, undo and restart, in both DMG and GBC mode,
    at both tile sizes so the size question can be decided.

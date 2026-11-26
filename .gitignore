@@ -2,6 +2,8 @@
 /stumped
 /fewest
 /build/
+atari2600/*.lst
+atari2600/*.sym
 __pycache__/
 *.pyc
 .DS_Store

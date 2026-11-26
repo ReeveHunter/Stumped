@@ -98,6 +98,23 @@ there are none, the known one is proven to be the fewest.
 `src/fewest.h`. The game shows the proven counts in the level list ("Fewest 23 / 7", `?` where not
 proven) and on the Clear window, with a star when your best matches one.
 
+## The shared core (for the small versions)
+
+`src/core/` holds the rules of the game in plain C89 for the Game Boy, NES and C64 plans
+(see [NES.md](NES.md#shared-core)). `tools/pack_levels.py` packs the level sets for their ROMs. To check
+the core against the full game, and on a 6502 with cc65:
+
+```sh
+python3 tools/pack_levels.py --c build/levels_packed.h
+gcc -O2 -std=gnu99 -w $(sdl-config --cflags) -DAPP_VERSION='"t"' -o build/core_test \
+    tools/core_test.c src/core/core.c $(sdl-config --libs) -lm && build/core_test
+
+python3 tools/pack_levels.py --sets "Microban,Wild Wood" --c build/levels_small.h \
+    --solutions build/solutions_small.h
+cl65 -t sim6502 -O -DCORE_CELLS=700 -DCORE_HIST=256 -o build/core_sim tools/core_sim.c src/core/core.c
+sim65 build/core_sim
+```
+
 ## Endless Wild
 
 `src/wild.c` grows the Endless Wild levels on the device: a room from 3×3 blocks, acorn spots, then a

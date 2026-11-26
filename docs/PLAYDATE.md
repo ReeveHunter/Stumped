@@ -62,6 +62,8 @@ the D-pad, A and B.
 - **Saves:** `save.txt` (same format as the Miyoo and web) in the game's Data folder, with the backup.
   Progress codes and level codes work the same as everywhere.
 - **Solver:** "Solve it for me" runs, with a smaller state limit than the Miyoo to fit in 16 MB.
+- **Endless Wild:** comes along. Its search table is 16 MB today; a table half the size (8 MB) grows
+  exactly the same levels, just a little slower, so it fits next to everything else.
 - **Distribution:** a `.pdx`, sideloaded through a play.date account or shared on itch.io. Selling it in
   Catalog would need the Microban / Sasquatch licence question settled first (they're free to share
   with credit; selling is a different question).

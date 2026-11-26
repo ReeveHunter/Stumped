@@ -72,7 +72,8 @@ D-pad, A, B, Start and Select, the same as the Game Boy, so the same scheme:
 ## Levels, codes and saves
 
 - **Built-in sets:** all of Microban I-IV and Sasquatch I-XII, credited to David W. Skinner exactly as in
-  the README, packed into ROM by a build-time tool with the dead squares precomputed.
+  the README, and our own **Wild Wood**, packed into ROM by `tools/pack_levels.py` (about 67 KB).
+- **No Endless Wild:** growing a level needs megabytes of memory; Wild Wood stands in for it.
 - **Level and progress codes:** the same formats as today (see `src/maker.c`), typed on an on-screen
   keyboard, so codes made in the browser or on the Miyoo work here and the other way round.
 - **Saves in the 8 KB battery RAM:** solved flags and best moves / pushes for every level (about 5 KB),
@@ -83,21 +84,34 @@ D-pad, A, B, Start and Select, the same as the Game Boy, so the same scheme:
 
 ## Shared core
 
-The NES and the C64 use the same processor and the same compiler (cc65), and the Game Boy's GBDK
-compiles similar C. Before any of those ports, pull the parts of the game that don't touch the screen or
-sound into one small module of plain, low-memory C:
+**Done:** [`src/core/core.c`](../src/core/core.c) and [`core.h`](../src/core/core.h). The NES and the C64
+use the same processor and the same compiler (cc65), and the Game Boy's GBDK compiles similar C, so the
+parts of the game that don't touch the screen or sound live in one small module of plain C89 with no
+malloc and no floats:
 
-- moves, pushes, undo and redo
-- stuck-acorn checks and the dead squares
-- level decoding, level codes and progress codes
-- the music's rules (which chord next, when parts come in), separate from the sound chip
+- loading a level, from text or from the packed form in ROM (`tools/pack_levels.py`), with everything the
+  full game works out on loading: what's inside, acorns out of reach that don't count, closed-off pockets
+  turned to grass, the dead squares
+- moves, pushes, undo and redo, with a history of the last `CORE_HIST` moves (a ring, so it never runs out)
+- stuck-acorn checks and the solved check
+- level codes and progress codes, letter for letter the same as the full game's
 
-Each port then writes only its own graphics, sound and input around it. The Game Boy plan
-([docs/GAMEBOY.md](GAMEBOY.md)) would use the same core.
+Each machine sets two sizes before including it: `CORE_CELLS` (the biggest level it takes) and
+`CORE_HIST`. RAM is about 3 x `CORE_CELLS` + `CORE_HIST` bytes; with cc65 the code is about 11 KB.
+
+**Tested:** `tools/core_test.c` runs the core next to `src/main.c` on all 1,193 built-in levels: loading
+from text and packed, 400 random moves, undos and redos each, the stuck and solved checks, the move
+history, restart, level codes both ways and progress codes (checks: all match). `tools/core_sim.c`
+builds it with cc65 for a 6502 and replays the 253 proven fewest-move solutions for Microban and Wild
+Wood in cc65's simulator (all solved, with the right counts).
+
+Still to add: the music's rules (which chord next, when parts come in), separate from the sound chip.
+Each port then writes only its own graphics, sound and input around it.
 
 ## Steps
 
-1. **Shared core** (above), tested against today's game: same moves, same codes.
+1. **Shared core** (above), tested against today's game: same moves, same codes. **Done**, except the
+   music's rules.
 2. **Sound test:** a few bars of the generative music on the NES channels.
 3. **Prototype:** one level with hedges, the animal, pushing, undo and restart, scrolling for a big level.
 4. **Full game:** all level sets, menus, saving, all animals, the squirrels, the map view.

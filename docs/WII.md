@@ -2,7 +2,8 @@
 
 **Status:** an idea for later, not started. Unlike the Game Boy, NES and C64 plans, this is a real port
 of `src/main.c`: the same C code, built with the Wii homebrew tools. Everything comes along, including the
-level maker, Listen, the music, the codes and the solver.
+level maker, Listen, the music, the codes, the solver, Wild Wood and the Endless Wild (it grows the
+same levels as every other version).
 
 ## Why it's the easiest port
 

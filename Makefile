@@ -53,10 +53,17 @@ web: $(SRC) $(DEPS) web/index.html web/icon.png VERSION
 	cp web/icon.png levels/CREDITS.txt "$(WEB_OUT)/"
 
 # Offline fewest-moves solver (run from this folder: make fewest && ./fewest). Writes data/fewest.txt.
+# the Atari 2600 version (docs/ATARI2600.md): needs dasm
+atari: atari2600/stumped.e7
+atari2600/levels.inc atari2600/sprites.inc: tools/atari_build.py tools/pack_levels.py
+	python3 tools/atari_build.py
+atari2600/stumped.e7: atari2600/stumped.asm atari2600/levels.inc atari2600/sprites.inc
+	cd atari2600 && dasm stumped.asm -f3 -ostumped.e7 -lstumped.lst -sstumped.sym
+
 fewest: tools/fewest/fewest.c
 	cc -O3 -std=gnu99 -o fewest tools/fewest/fewest.c
 
 clean:
 	rm -rf $(TARGET) dist build fewest
 
-.PHONY: package web clean
+.PHONY: package web clean atari
