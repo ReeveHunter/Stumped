@@ -98,7 +98,7 @@ there are none, the known one is proven to be the fewest.
 `src/fewest.h`. The game shows the proven counts in the level list ("Fewest 23 / 7", `?` where not
 proven) and on the Clear window, with a star when your best matches one.
 
-## The Endless Wild
+## Endless Wild
 
 `src/wild.c` grows the Endless Wild levels on the device: a room from 3×3 blocks, acorn spots, then a
 search backwards from the solved position that gives the fewest pushes from every position, and the

@@ -1,4 +1,4 @@
-/* The Endless Wild: level N is grown from seed N, the same on every device.
+/* Endless Wild: level N is grown from seed N, the same on every device.
  *
  * A room is built from 3 x 3 blocks, acorn spots are placed, and a reverse (pulling) breadth-first
  * search from the solved position finds the fewest pushes from every position. The start is picked

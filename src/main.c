@@ -180,10 +180,10 @@ static int g_fav = -1;
 static struct { char set[48]; int lv; } g_favs[FAV_MAX];
 static int g_nfav;
 
-/* The Endless Wild: levels grown on the device (wild.c), level N from seed N, kept in the save as
+/* Endless Wild: levels grown on the device (wild.c), level N from seed N, kept in the save as
    they're made. Always the very last set; it shows in Level sets once you've played it. */
 #define WILD_MAX 9999
-#define WILD_NAME "The Endless Wild"
+#define WILD_NAME "Endless Wild"
 static int g_wild = -1;
 static unsigned short g_wild_fw[WILD_MAX];   /* fewest pushes, from the generator */
 static WildJob g_wjob;
@@ -287,6 +287,7 @@ static int has_best_run(int s, int lv) { return g_sets[s].best_run[lv] && g_sets
 
 static int set_by_name(const char *name)
 {
+    if (!strcmp(name, "The Endless Wild")) name = WILD_NAME;     /* its name in v0.75 */
     for (int s = 0; s < g_nsets; s++) if (s != g_fav && !strcmp(g_sets[s].name, name)) return s;
     return -1;
 }
@@ -575,7 +576,7 @@ static void load_sets(void)
     memset(g_my_flags, 0, sizeof g_my_flags);
     memset(g_my_par, 0, sizeof g_my_par);
     g_my = g_nsets++;
-    /* The Endless Wild: filled from the save, then grown as you play */
+    /* Endless Wild: filled from the save, then grown as you play */
     s = &g_sets[g_nsets];
     memset(s, 0, sizeof *s);
     snprintf(s->name, sizeof s->name, WILD_NAME);
@@ -2280,7 +2281,7 @@ static void restart_level(void)
  * Menus
  * ==================================================================== */
 
-static const char *const TITLE_ITEMS[] = { "Continue", "The Endless Wild", "Level sets", "Level maker", "Listen", "Options", "Quit" };
+static const char *const TITLE_ITEMS[] = { "Continue", "Endless Wild", "Level sets", "Level maker", "Listen", "Options", "Quit" };
 static int g_my_from_title;           /* My levels was opened from the title: Back goes there */
 #ifdef __EMSCRIPTEN__
 #define NTITLE 6          /* no Quit in a browser tab */
@@ -2402,7 +2403,7 @@ static void draw_title(void)
     build_scene(&scene, ROWS, 4);
     int a = title_animal();
     SpriteSet *u = ui_set(3, a);
-    int T = 48, sx = 16, sy = 160;
+    int T = 48, sx = 32, sy = 160;
     set_clip(sx, sy, 6 * T, 4 * T);
     draw_world(&scene, u, sx, sy, sx, sy, 6 * T, 4 * T, 3);
     Uint32 cyc = t % 4800;
@@ -2427,10 +2428,10 @@ static void draw_title(void)
     }
     no_clip();
     /* menu */
-    int x = 320, y = 144;
-    panel(x, y, 304, 32 + NTITLE * 32);
+    int x = 352, y = 144;
+    panel(x, y, 256, 32 + NTITLE * 32);
     draw_menu_list(x + 24, y + 24, TITLE_ITEMS, NTITLE, S.title_sel);
-    menu_taps(x + 24, y + 24, 272, NTITLE, &S.title_sel);
+    menu_taps(x + 24, y + 24, 208, NTITLE, &S.title_sel);
     /* progress */
     int tot = 0, done = 0;
     for (int s = 0; s < g_nsets; s++) if (s != g_fav && s != g_wild) { tot += g_sets[s].n; done += set_solved(s); }
@@ -2768,7 +2769,7 @@ static void play_level(int set, int level)
     }
     go_to_level(set, level);
 }
-/* The Endless Wild from the title: back to the level you were on, or on to the next one */
+/* Endless Wild from the title: back to the level you were on, or on to the next one */
 static void wild_play(void)
 {
     if (g_wild < 0) return;
