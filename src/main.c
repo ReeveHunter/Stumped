@@ -438,6 +438,12 @@ static void load_save(void)
     }
     fclose(f);
     fav_sync();
+    if (g_wild >= 0 && cfg.cur_set == g_wild) {         /* saves from v0.75-0.76: Continue was in the Endless Wild */
+        if (cfg.cur_moves[0] && !has_partial(g_wild, cfg.cur_level))
+            set_partial(g_wild, cfg.cur_level, cfg.cur_moves, (int)strlen(cfg.cur_moves));
+        cfg.cur_set = cfg.cur_level = 0;
+        cfg.cur_moves[0] = 0;
+    }
     /* the level "Continue" goes back to is in progress too */
     if (g_nsets && cfg.cur_moves[0] && !has_partial(cfg.cur_set, cfg.cur_level))
         set_partial(cfg.cur_set, cfg.cur_level, cfg.cur_moves, (int)strlen(cfg.cur_moves));
@@ -1199,6 +1205,11 @@ static void toast(const char *m)
 /* save the current level's moves so "Continue" resumes mid-puzzle */
 static void remember_progress(void)
 {
+    if (S.set == g_wild) {                 /* the Endless Wild keeps its own place; Continue is for the other sets */
+        int n = S.clear ? 0 : P.hpos;
+        set_partial(S.set, S.level, P.hist, n);
+        return;
+    }
     cfg.cur_set = S.set;
     cfg.cur_level = S.level;
     if (S.animal < NUM_ANIMALS) cfg.last_animal = S.animal;   /* the skunk only lives in the Endless Wild */
@@ -1360,8 +1371,8 @@ static void level_won(void)
     S.clear = 1;
     S.clear_t = now_ms();
     squirrels_start();
-    cfg.cur_moves[0] = 0;
     set_partial(S.set, S.level, NULL, 0);
+    if (S.set != g_wild) cfg.cur_moves[0] = 0;
     save_all();
     sfx_play(SFX_CLEAR);
 }
@@ -2777,7 +2788,12 @@ static void wild_play(void)
     Set *w = &g_sets[g_wild];
     int lv = cfg.wild_last < 0 ? 0 : cfg.wild_last;
     if (lv < w->n && w->best_moves[lv]) lv = next_level_in_set(g_wild, lv);
-    if (lv < w->n && cfg.cur_set == g_wild && cfg.cur_level == lv) { start_level(g_wild, lv, cfg.cur_moves); return; }
+    if (lv < w->n && has_partial(g_wild, lv)) {            /* straight back in, like Continue */
+        char *m = strdup(w->partial[lv]);
+        start_level(g_wild, lv, m);
+        free(m);
+        return;
+    }
     play_level(g_wild, lv);
 }
 
