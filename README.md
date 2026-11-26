@@ -11,6 +11,7 @@ A Game Boy–style Sokoban set in a forest at night. Push the acorns onto their 
 
 - **1,093 puzzles** by David W. Skinner, from gentle (Microban) to hard (Sasquatch), and 100 more of
   our own in **Wild Wood**
+- **The Endless Wild**: new levels grown on your device as you play, with a skunk all of its own
 - **A level maker**, with codes (and QR codes) to share your levels
 - **Progress codes** to carry your solved levels between devices
 - Plays on the Miyoo and in any browser, with buttons, a keyboard, touch or a game controller
@@ -42,7 +43,8 @@ See [docs/BUILDING.md](docs/BUILDING.md).
 
 ## Credits
 
-- **Wild Wood**: generated for Stumped and chosen by hand; under the same licence as the game.
+- **Wild Wood** and **The Endless Wild**: generated for Stumped (Wild Wood chosen by hand); under the
+  same licence as the game.
 - **Puzzles: David W. Skinner** (Grandview, Washington, USA): Microban, Microban II–IV, Sasquatch,
   Sasquatch II–XII (Sasquatch as revised in 2010). *"These sets may be freely distributed provided they
   remain properly credited."* The text files come from the

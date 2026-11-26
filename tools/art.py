@@ -51,10 +51,10 @@ ANIMALS = {
         ".obsbooooooooo..",
         ".obbbbbbwwwwbo..",
         "obbbbbbbwwwwbbo.",
-        "obbbbbbobwwbobo.",
+        "obbbbbbbbwwbbbo.",
         "obbobbbobwwbobo.",
-        "oobbobbbowwobbo.",
-        ".ooooooooooooo..",
+        "obbbobbobwwbobo.",
+        "ooooooooooooooo.",
     ], frames=dict(tail=[
         "................",
         "................",
@@ -68,10 +68,10 @@ ANIMALS = {
         ".obsbooooooooo..",
         ".obbbbbbwwwwwo..",
         "obbbbbbwwwwwbbo.",
-        "obbbbbbobwwbobo.",
+        "obbbbbbbbwwbbbo.",
         "obbobbbobwwbobo.",
-        "oobbobbbowwobbo.",
-        ".ooooooooooooo..",
+        "obbbobbobwwbobo.",
+        "ooooooooooooooo.",
     ], push=[
         "................",
         "................",
@@ -85,51 +85,122 @@ ANIMALS = {
         "..obsbooooooooo.",
         ".obbbbbbbwwwwbo.",
         "obbbbbbbwwwwbbo.",
-        "obbbbbbobwwbobo.",
+        "obbbbbbbbwwbbbo.",
         "obbobbbobwwbobo.",
-        "oobbobbbowwobbo.",
-        ".ooooooooooooo..",
+        "obbbobbobwwbobo.",
+        "ooooooooooooooo.",
     ])),
-    # big ears, white cheek ruff, bushy tail standing up behind
+    # big ears, white cheek ruff, bushy tail standing up behind (all the animals are drawn facing right)
     "Fox": dict(colors=dict(b=1, w=0, d=2), rows=[
         "................",
-        ".o..........o...",
-        ".oo........oo...",
-        ".odo......odo...",
-        ".oddo....oddo...",
-        ".obddooooddbo...",
-        ".obbbbbbbbbbo...",
-        ".obbEbbbbEbbo.oo",
-        "owwbEbbbbEbwwowo",
-        ".owwwwwwwwwwoowo",
-        "..owwwoowwwoobbo",
-        "...obwwwwbo.obbo",
-        "..obbwwwwbbobbbo",
-        "..obbwwwwbbobbo.",
-        "..obobwwbobbbo..",
+        "...o..........o.",
+        "...oo........oo.",
+        "...odo......odo.",
+        "...oddo....oddo.",
+        "...obddooooddbo.",
+        "...obbbbbbbbbbo.",
+        "oo.obbEbbbbEbbo.",
+        "owowwbEbbbbEbwwo",
+        "owoowwwwwwwwwwo.",
+        "obboowwwoowwwo..",
+        "obbo.obwwwwbo...",
+        "obbbobbwwwwbbo..",
+        ".obbobbwwwwbbo..",
+        "..obbbobwwbobo..",
         "..oooooooooooo..",
     ]),
     # tall ears, a dark mask with light-rimmed eyes, a big ringed tail
     "Raccoon": dict(colors=dict(b=1, w=0, m=2, d=2), rows=[
         "................",
-        "..oo......oo....",
-        ".obdo....odbo...",
-        ".obbo....obbo...",
-        ".obbbbbbbbbbo...",
-        "obwwbbbbbbwwbo..",
-        "ommmmmbbmmmmmo..",
-        "omwEmmmmmmEwmo..",
-        "ommEmbbbbmEmmooo",
-        ".obwwwoowwwbommo",
-        "..obwwwwwwbobbbo",
-        "..obbwwwwbbommmo",
-        "..obbwwwwbbobbbo",
-        "..obbwwwwbbommmo",
-        "..obobbbbobobbo.",
+        "....oo......oo..",
+        "...obdo....odbo.",
+        "...obbo....obbo.",
+        "...obbbbbbbbbbo.",
+        "..obwwbbbbbbwwbo",
+        "..ommmmmbbmmmmmo",
+        "..omwEmmmmmmEwmo",
+        "ooommEmbbbbmEmmo",
+        "ommobwwwoowwwbo.",
+        "obbbobwwwwwwbo..",
+        "ommmobbwwwwbbo..",
+        "obbbobbwwwwbbo..",
+        "ommmobbwwwwbbo..",
+        ".obbobobbbbobo..",
         "..oooooooooooo..",
     ]),
+    # only in The Endless Wild: a white stripe up the face, the tail curled up over its back
+    "Skunk": dict(colors=dict(b=2, w=0, k=1), rows=[
+        "....oooo........",
+        "...obbbbo.......",
+        "..obbwoobo..oo..",
+        ".obbwobboo.obbo.",
+        ".obwwobbboobbbo.",
+        "obbwobbbbwwbbbbo",
+        "obwwobbbbwwbbbbo",
+        "obwwobwEbwwbEwbo",
+        "obwwobbEbwwbEbbo",
+        "obwwbobbbbbbbbo.",
+        "obwwboobbkkbbo..",
+        "obwwbobbbbbbbbo.",
+        "obwwobbbbbbbbbbo",
+        "obbwobbbbbbbbbbo",
+        "obbbobbobbbbbobo",
+        ".ooooooooooooooo",
+    ], frames=dict(blink=[
+        "....oooo........",
+        "...obbbbo.......",
+        "..obbwoobo..oo..",
+        ".obbwobboo.obbo.",
+        ".obwwobbboobbbo.",
+        "obbwobbbbwwbbbbo",
+        "obwwobbbbwwbbbbo",
+        "obwwobbbbwwbbbbo",
+        "obwwoboobwwboobo",
+        "obwwbobbbbbbbbo.",
+        "obwwboobbkkbbo..",
+        "obwwbobbbbbbbbo.",
+        "obwwobbbbbbbbbbo",
+        "obbwobbbbbbbbbbo",
+        "obbbobbobbbbbobo",
+        ".ooooooooooooooo",
+    ], happy=[
+        "....oooo........",
+        "...obbbbo.......",
+        "..obbwoobo..oo..",
+        ".obbwobboo.obbo.",
+        ".obwwobbboobbbo.",
+        "obbwobbbbwwbbbbo",
+        "obwwobbbbwwbbbbo",
+        "obwwobbobwwbobbo",
+        "obwwobobowwobobo",
+        "obwwbobbbbbbbbo.",
+        "obwwboobbkkbbo..",
+        "obwwbobbbbbbbbo.",
+        "obwwobbbbbbbbbbo",
+        "obbwobbbbbbbbbbo",
+        "obbbobbobbbbbobo",
+        ".ooooooooooooooo",
+    ], step=[
+        "...oooooo.......",
+        "..obbwoobo..oo..",
+        ".obbwobboo.obbo.",
+        ".obwwobbboobbbo.",
+        "obbwobbbbwwbbbbo",
+        "obwwobbbbwwbbbbo",
+        "obwwobwEbwwbEwbo",
+        "obwwobbEbwwbEbbo",
+        "obwwbobbbbbbbbo.",
+        "obwwboobbkkbbo..",
+        "obwwbobbbbbbbbo.",
+        "obwwobbbbbbbbbbo",
+        "obwwobbbbbbbbbbo",
+        "obbwobbbbbbbbbbo",
+        "obbbobbobbbbbobo",
+        ".ooooooooooooooo",
+    ])),
 }
-ORDER = ["Owl", "Frog", "Fox", "Raccoon"]
+ORDER = ["Owl", "Frog", "Fox", "Raccoon"]      # the ones you can choose
+EXTRA = ["Skunk"]                              # The Endless Wild only
 
 
 def grid(rows):
@@ -147,7 +218,31 @@ def eye_cells(g):
     return out
 
 
+# a few pixels set by hand on top of the derived frames and the generated tiles: (x, y, shade)
+TOUCH_UPS = {
+    ("Owl", "tail"): [(3, 13, 3), (11, 13, 3)],          # the squashed owl's sides
+    ("Owl", "step"): [(3, 0, 3), (10, 0, 3)],            # the hopping owl's ear tips
+    "squirrel": [(4, 12, 2), (4, 13, 3)],
+    "squirrel_b": [(4, 12, 2), (4, 13, 3), (5, 13, 3)],
+    "squirrel_carry": [(4, 12, 2), (4, 13, 3), (5, 13, 3)],
+    "barn": [(9, 15, 3), (10, 15, 2), (11, 15, 3)],      # the barn owl's feet
+    "barn_look": [(9, 15, 3), (10, 15, 2), (11, 15, 3)],
+    "barn_blink": [(9, 15, 3), (10, 15, 2), (11, 15, 3)],
+    "barn_fly": [(x, 15, 3) for x in range(5, 11)],
+}
+
+
+def touch_up(px, key):
+    for x, y, v in TOUCH_UPS.get(key, []):
+        px[y][x] = v
+    return px
+
+
 def frame(name, fr):
+    return touch_up(frame_raw(name, fr), (name, fr))
+
+
+def frame_raw(name, fr):
     d = ANIMALS[name]
     if fr in d.get("frames", {}):      # drawn by hand for this animal
         cmap = dict(o=3, E=3)
@@ -449,6 +544,7 @@ TILES = [("floor", FLOOR_A), ("floor_b", FLOOR_B), ("floor_c", FLOOR_C), ("goal"
          ("owlet", letters(OWLET, GUEST_C)), ("owlet_blink", letters(OWLET, GUEST_C, True)),
          ("barn_fly", letters(BARN_FLY, GUEST_C)),
          ("barn_wing_up", barn_wing(55)), ("barn_wing_mid", barn_wing(10)), ("barn_wing_down", barn_wing(-35))]
+TILES = [(n, touch_up([row[:] for row in t], n)) for n, t in TILES]
 
 
 # ---------------- hedges: 8x8 quadrants that join up ----------------
@@ -556,13 +652,14 @@ def fmt(data):
 
 def emit(path):
     out = ["/* Generated by tools/art.py — do not edit by hand. */", "#pragma once", "#include <stdint.h>",
-           f"#define NUM_ANIMALS {len(ORDER)}", f"#define NUM_FRAMES {len(FRAMES)}", f"#define NUM_TILES {len(TILES)}",
+           f"#define NUM_ANIMALS {len(ORDER)}", f"#define NUM_ANIM_SPRITES {len(ORDER) + len(EXTRA)}",
+           f"#define ANIMAL_SKUNK {len(ORDER)}", f"#define NUM_FRAMES {len(FRAMES)}", f"#define NUM_TILES {len(TILES)}",
            "#define SPR 16", "#define SPR_T 255",
            "static const char *const ANIMAL_NAMES[NUM_ANIMALS] = {" + ", ".join(f'"{a}"' for a in ORDER) + "};"]
     out += [f"#define FR_{f.upper()} {i}" for i, f in enumerate(FRAMES)]
     out += [f"#define TL_{t.upper()} {i}" for i, (t, _) in enumerate(TILES)]
-    data = [v for a in ORDER for fr in FRAMES for row in frame(a, fr) for v in row]
-    out += ["static const uint8_t ANIM[NUM_ANIMALS][NUM_FRAMES][16][16] = {", fmt(data), "};"]
+    data = [v for a in ORDER + EXTRA for fr in FRAMES for row in frame(a, fr) for v in row]
+    out += ["static const uint8_t ANIM[NUM_ANIM_SPRITES][NUM_FRAMES][16][16] = {", fmt(data), "};"]
     data = [v for _, t in TILES for row in t for v in row]
     out += ["static const uint8_t TILE[NUM_TILES][16][16] = {", fmt(data), "};"]
     out += [f"#define NUM_QT {len(QT)}"] + [f"#define QT_{q.upper()} {i}" for i, q in enumerate(QT)]
@@ -581,13 +678,13 @@ def preview(path, scale=6):
     cell = 18
     cols = len(FRAMES)
     trows = (len(TILES) + cols - 1) // cols
-    img = Image.new("RGB", (max(8, len(QT)) * cell + 2, (len(ORDER) + trows + 1) * cell + 2), PREVIEW_PAL[0])
-    for ai, a in enumerate(ORDER):
+    img = Image.new("RGB", (max(8, len(QT)) * cell + 2, (len(ORDER + EXTRA) + trows + 1) * cell + 2), PREVIEW_PAL[0])
+    for ai, a in enumerate(ORDER + EXTRA):
         for fi, fr in enumerate(FRAMES):
             blit(img, frame(a, fr), 2 + fi * cell, 2 + ai * cell)
     for ti, (_, t) in enumerate(TILES):
-        blit(img, t, 2 + (ti % cols) * cell, 2 + (len(ORDER) + ti // cols) * cell)
-    y = 2 + (len(ORDER) + trows) * cell
+        blit(img, t, 2 + (ti % cols) * cell, 2 + (len(ORDER + EXTRA) + ti // cols) * cell)
+    y = 2 + (len(ORDER + EXTRA) + trows) * cell
     for qi in range(len(QT)):
         for q in range(4):
             qp = HEDGEQ[qi][q]

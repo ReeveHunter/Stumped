@@ -36,6 +36,7 @@
 #include "sprites.h"
 #include "logo.h"
 #include "fewest.h"
+#include "wild.c"
 
 #define APP_NAME     "Stumped"
 #ifndef APP_VERSION
@@ -179,6 +180,16 @@ static int g_fav = -1;
 static struct { char set[48]; int lv; } g_favs[FAV_MAX];
 static int g_nfav;
 
+/* The Endless Wild: levels grown on the device (wild.c), level N from seed N, kept in the save as
+   they're made. Always the very last set; it shows in Level sets once you've played it. */
+#define WILD_MAX 9999
+#define WILD_NAME "The Endless Wild"
+static int g_wild = -1;
+static unsigned short g_wild_fw[WILD_MAX];   /* fewest pushes, from the generator */
+static WildJob g_wjob;
+static int g_wjob_on;
+static int g_wild_wait = -1;          /* waiting for this level to be grown, then playing it */
+
 static struct {
     int palette;
     int animal;           /* -1 = random each level */
@@ -188,7 +199,9 @@ static struct {
     char cur_moves[8192]; /* in-progress moves for the current level (resume) */
     int last_animal;
     int zoom;             /* extra zoom steps above "fit" (0 = fit the whole level) */
-} cfg = { 8, -1, 6, 7, 0, 0, "", 0, 0 };
+    int credits;          /* puzzle credits already shown: 1 Microban, 2 Sasquatch */
+    int wild_last;        /* the Endless Wild level played last (-1 = never played) */
+} cfg = { 8, -1, 6, 7, 0, 0, "", 0, 0, 0, -1 };
 
 /* a save file that was written to the end (saves from before v0.58 have no "end" line: those count
    when there's no complete backup to prefer) */
@@ -209,12 +222,18 @@ static void save_all(void)
 {
     FILE *f = fopen(SAVE_FILE ".tmp", "w");
     if (!f) return;
-    fprintf(f, "palette %d\nanimal %d\nmusic %d\nsfx %d\nzoom %d\n", cfg.palette, cfg.animal, cfg.music_vol, cfg.sfx_vol, cfg.zoom);
+    fprintf(f, "palette %d\nanimal %d\nmusic %d\nsfx %d\nzoom %d\ncredits %d\nendless %d\n", cfg.palette, cfg.animal, cfg.music_vol, cfg.sfx_vol, cfg.zoom, cfg.credits, cfg.wild_last);
     if (g_my >= 0)                     /* My levels first: the lines below refer to them by number */
         for (int i = 0; i < g_sets[g_my].n; i++) {
             fprintf(f, "my %d|%d|", g_my_flags[i], g_my_par[i]);
             for (const char *c = g_sets[g_my].maps[i]; *c; c++) fputc(*c == '\n' ? (c[1] ? '|' : '\n') : *c == ' ' ? '-' : *c, f);
             if (!*g_sets[g_my].maps[i] || g_sets[g_my].maps[i][strlen(g_sets[g_my].maps[i]) - 1] != '\n') fputc('\n', f);
+        }
+    if (g_wild >= 0)                   /* the Endless Wild levels grown so far, in order */
+        for (int i = 0; i < g_sets[g_wild].n; i++) {
+            fprintf(f, "wild %d|%d|", WILD_GEN, g_wild_fw[i]);
+            for (const char *c = g_sets[g_wild].maps[i]; *c; c++) fputc(*c == '\n' ? '|' : *c == ' ' ? '-' : *c, f);
+            fputc('\n', f);
         }
     for (int i = 0; i < g_nfav; i++) fprintf(f, "fav %s|%d\n", g_favs[i].set, g_favs[i].lv + 1);
     if (g_nsets) fprintf(f, "current %s|%d|%d|%s\n", g_sets[cfg.cur_set].name, cfg.cur_level + 1, cfg.last_animal, cfg.cur_moves);
@@ -347,6 +366,20 @@ static void load_save(void)
         else if (sscanf(line, "music %d", &v) == 1) cfg.music_vol = clampi(v, 0, 10);
         else if (sscanf(line, "sfx %d", &v) == 1) cfg.sfx_vol = clampi(v, 0, 10);
         else if (sscanf(line, "zoom %d", &v) == 1) cfg.zoom = clampi(v, 0, 3);
+        else if (sscanf(line, "credits %d", &v) == 1) cfg.credits = v;
+        else if (sscanf(line, "endless %d", &v) == 1) cfg.wild_last = clampi(v, -1, WILD_MAX - 1);
+        else if (!strncmp(line, "wild ", 5) && g_wild >= 0 && g_sets[g_wild].n < WILD_MAX) {
+            int gen = 0, fw = 0;
+            char *a = strchr(line + 5, '|'), *b = a ? strchr(a + 1, '|') : NULL;
+            if (!b || sscanf(line + 5, "%d|%d|", &gen, &fw) != 2 || gen != WILD_GEN) continue;
+            static char map[1024];
+            int n = 0;
+            for (char *c = b + 1; *c && n < (int)sizeof map - 1; c++) map[n++] = *c == '|' ? '\n' : *c == '-' ? ' ' : *c;
+            map[n] = 0;
+            int i = g_sets[g_wild].n++;
+            g_sets[g_wild].maps[i] = strdup(map);
+            g_wild_fw[i] = (unsigned short)fw;
+        }
         else if (!strncmp(line, "fav ", 4) && g_nfav < FAV_MAX) {
             char *bar = strrchr(line + 4, '|');
             if (!bar) continue;
@@ -434,7 +467,7 @@ static int is_map_line(const char *s)
 static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 static int set_name_taken(const char *name, int upto)
 {
-    if (!strcmp(name, MY_NAME) || !strcmp(name, FAV_NAME)) return 1;
+    if (!strcmp(name, MY_NAME) || !strcmp(name, FAV_NAME) || !strcmp(name, WILD_NAME)) return 1;
     for (int s = 0; s < upto; s++) if (!strcmp(g_sets[s].name, name)) return 1;
     return 0;
 }
@@ -542,6 +575,18 @@ static void load_sets(void)
     memset(g_my_flags, 0, sizeof g_my_flags);
     memset(g_my_par, 0, sizeof g_my_par);
     g_my = g_nsets++;
+    /* The Endless Wild: filled from the save, then grown as you play */
+    s = &g_sets[g_nsets];
+    memset(s, 0, sizeof *s);
+    snprintf(s->name, sizeof s->name, WILD_NAME);
+    s->maps = calloc(WILD_MAX, sizeof *s->maps);
+    s->best_moves = calloc(WILD_MAX, sizeof(int));
+    s->best_pushes = calloc(WILD_MAX, sizeof(int));
+    s->partial = calloc(WILD_MAX, sizeof(char *));
+    s->best_run = calloc(WILD_MAX, sizeof(char *));
+    s->fw_pushes = g_wild_fw;
+    g_wjob_on = 0;
+    g_wild = g_nsets++;
 }
 
 /* everything, so the sets can be read again (after adding or removing one) */
@@ -556,6 +601,7 @@ static void free_sets(void)
     g_nsets = 0;
     g_my = -1;
     g_fav = -1;
+    g_wild = -1;
     g_nfav = 0;
 }
 
@@ -1016,8 +1062,8 @@ static void spriteset_get(SpriteSet *c, int scale, int animal)
     for (int i = 0; i < NUM_QT; i++)
         for (int q = 0; q < 4; q++) c->hq[i][q] = make_sprite_n(&HEDGEQ[i][q][0][0], 8, scale, 0);
     for (int f = 0; f < NUM_FRAMES; f++)
-        for (int k = 0; k < 2; k++)           /* [0] faces right; the fox and raccoon are drawn facing left */
-            c->anim[f][k] = make_sprite(&ANIM[animal][f][0][0], scale, k ^ (animal == 2 || animal == 3));
+        for (int k = 0; k < 2; k++)           /* [0] faces right, as every animal is drawn; [1] is mirrored */
+            c->anim[f][k] = make_sprite(&ANIM[animal][f][0][0], scale, k);
 }
 
 static void blit(const Img *s, int x, int y)
@@ -1154,7 +1200,7 @@ static void remember_progress(void)
 {
     cfg.cur_set = S.set;
     cfg.cur_level = S.level;
-    cfg.last_animal = S.animal;
+    if (S.animal < NUM_ANIMALS) cfg.last_animal = S.animal;   /* the skunk only lives in the Endless Wild */
     int n = P.hpos < (int)sizeof cfg.cur_moves - 1 ? P.hpos : (int)sizeof cfg.cur_moves - 1;
     if (S.clear) n = 0;
     memcpy(cfg.cur_moves, P.hist ? P.hist : "", n);
@@ -1223,14 +1269,24 @@ static void camera_target(float *tx, float *ty)
 }
 
 static void barn_owl_plan(void);
+enum { CF_NONE, CF_CHOOSE, CF_LEVEL, CF_SET, CF_ALL, CF_RESUME, CF_RMSET, CF_SETMENU, CF_IMPORT, CF_CREDIT };
+static int g_credit_fam;              /* the pop-up crediting a set's author: 1 Microban, 2 Sasquatch */
+static int credit_family(int set)
+{
+    if (set < 0) return 0;
+    if (!strncmp(g_sets[set].name, "Microban", 8)) return 1;
+    if (!strncmp(g_sets[set].name, "Sasquatch", 9)) return 2;
+    return 0;
+}
 static void start_level(int set, int level, const char *resume_moves)
 {
     if (set < 0 || set >= g_nsets) return;
     level = clampi(level, 0, g_sets[set].n - 1);
     S.set = set; S.level = level;
     if (!parse_level(g_sets[set].maps[level])) { toast("This level couldn't be read"); return; }
-    if (cfg.animal >= 0) S.animal = cfg.animal;
-    else if (!resume_moves || !*resume_moves) {
+    if (set == g_wild) { S.animal = ANIMAL_SKUNK; cfg.wild_last = level; }   /* the skunk's own wood */
+    else if (cfg.animal >= 0) S.animal = cfg.animal;
+    else if (!resume_moves || !*resume_moves || S.animal >= NUM_ANIMALS) {
         int a;
         do a = rand() % NUM_ANIMALS; while (a == S.animal && NUM_ANIMALS > 1);
         S.animal = a;
@@ -1267,6 +1323,9 @@ static void start_level(int set, int level, const char *resume_moves)
     S.testing = 0;
     S.watching = 0;
     barn_owl_plan();
+    {   int fam = credit_family(set);       /* first time in this author's sets: credit him */
+        if (fam && !(cfg.credits & fam) && !S.confirm) { cfg.credits |= fam; g_credit_fam = fam; S.confirm = CF_CREDIT; S.confirm_sel = 0; }
+    }
     remember_progress();
     save_all();
     report_progress();
@@ -1310,6 +1369,10 @@ static void level_won(void)
 static int next_level_in_set(int set, int level)
 {
     Set *s = &g_sets[set];
+    if (set == g_wild) {                   /* no end to it: the next unsolved one on, grown if need be */
+        for (int i = level + 1; i < s->n; i++) if (!s->best_moves[i]) return i;
+        return s->n;
+    }
     for (int k = 1; k <= s->n; k++) {
         int i = (level + k) % s->n;
         if (!s->best_moves[i]) return i;
@@ -2003,7 +2066,7 @@ static void draw_game(void)
     if (S.clear == 2) {
         int x = 64, y = 112, w = 512, h = 256;
         panel(x, y, w, h);
-        int done_set = S.level + 1 == g_sets[S.set].n && set_solved(S.set) == g_sets[S.set].n;
+        int done_set = S.set != g_wild && S.level + 1 == g_sets[S.set].n && set_solved(S.set) == g_sets[S.set].n;
         text_c(SCREEN_W / 2, y + 32, done_set ? "SET DONE!" : "CLEAR!", 4, BG3);
         char b[96];
         snprintf(b, sizeof b, "Moves %d  Pushes %d", P.hpos, P.pushes);
@@ -2217,12 +2280,12 @@ static void restart_level(void)
  * Menus
  * ==================================================================== */
 
-static const char *const TITLE_ITEMS[] = { "Continue", "Level sets", "Level maker", "Listen", "Options", "Quit" };
+static const char *const TITLE_ITEMS[] = { "Continue", "The Endless Wild", "Level sets", "Level maker", "Listen", "Options", "Quit" };
 static int g_my_from_title;           /* My levels was opened from the title: Back goes there */
 #ifdef __EMSCRIPTEN__
-#define NTITLE 5          /* no Quit in a browser tab */
+#define NTITLE 6          /* no Quit in a browser tab */
 #else
-#define NTITLE 6
+#define NTITLE 7
 #endif
 
 static void draw_animal_at(int a, int frame, int flip, int x, int y, int scale)
@@ -2339,7 +2402,7 @@ static void draw_title(void)
     build_scene(&scene, ROWS, 4);
     int a = title_animal();
     SpriteSet *u = ui_set(3, a);
-    int T = 48, sx = 32, sy = 160;
+    int T = 48, sx = 16, sy = 160;
     set_clip(sx, sy, 6 * T, 4 * T);
     draw_world(&scene, u, sx, sy, sx, sy, 6 * T, 4 * T, 3);
     Uint32 cyc = t % 4800;
@@ -2364,30 +2427,31 @@ static void draw_title(void)
     }
     no_clip();
     /* menu */
-    int x = 352, y = 144;
-    panel(x, y, 256, 32 + NTITLE * 32);
+    int x = 320, y = 144;
+    panel(x, y, 304, 32 + NTITLE * 32);
     draw_menu_list(x + 24, y + 24, TITLE_ITEMS, NTITLE, S.title_sel);
-    menu_taps(x + 24, y + 24, 208, NTITLE, &S.title_sel);
+    menu_taps(x + 24, y + 24, 272, NTITLE, &S.title_sel);
     /* progress */
     int tot = 0, done = 0;
-    for (int s = 0; s < g_nsets; s++) if (s != g_fav) { tot += g_sets[s].n; done += set_solved(s); }
+    for (int s = 0; s < g_nsets; s++) if (s != g_fav && s != g_wild) { tot += g_sets[s].n; done += set_solved(s); }
     char b[96];
     if (g_nsets) snprintf(b, sizeof b, "%d of %d solved", done, tot);
     else snprintf(b, sizeof b, "No levels in levels/");
     text_c(SCREEN_W / 2, 416, b, 2, BG3);
-    text_c(SCREEN_W / 2, 448, "Puzzles: David W. Skinner", 2, BG2);
 }
 
 #define SET_ROWS 12
+/* the sets shown in Level sets: all of them, but the Endless Wild only once you've played it */
+#define NVIS (g_wild >= 0 && g_wild == g_nsets - 1 && cfg.wild_last < 0 ? g_nsets - 1 : g_nsets)
 /* in a browser the list ends with a row for adding a level set file */
 #ifdef __EMSCRIPTEN__
-#define SETS_ROWS (g_nsets + 1)
+#define SETS_ROWS (NVIS + 1)
 static void web_pick_set_file(void) { EM_ASM({ if (Module.stumpedImport) Module.stumpedImport(); }); }
 #else
-#define SETS_ROWS g_nsets
+#define SETS_ROWS NVIS
 #endif
-#define SETS_ADD_ROW (S.sets_sel >= g_nsets)
-static int set_has_menu(int s) { return s < g_nsets && (progress_ok(s) || g_sets[s].imported); }
+#define SETS_ADD_ROW (S.sets_sel >= NVIS)
+static int set_has_menu(int s) { return s < NVIS && (progress_ok(s) || g_sets[s].imported); }
 static void draw_sets(void)
 {
     draw_bg_pattern();
@@ -2398,7 +2462,7 @@ static void draw_sets(void)
         int s = S.sets_top + r, y = 48 + r * 32;
         tap_add(0, y - 8, SCREEN_W, 32, TAP_PICK, &S.sets_sel, s);
         if (s == S.sets_sel) cursor(16, y + 1, BG3);
-        if (s >= g_nsets) { text(32, y, "+ Add a level set", 2, BG2); continue; }
+        if (s >= NVIS) { text(32, y, "+ Add a level set", 2, BG2); continue; }
         int done = set_solved(s), n = g_sets[s].n;
         char b[32];
         snprintf(b, sizeof b, "%d/%d", done, n);
@@ -2661,7 +2725,7 @@ static void draw_credits(void)
 
 /* ---------------- clearing progress (always asks first) ---------------- */
 
-enum { CF_NONE, CF_CHOOSE, CF_LEVEL, CF_SET, CF_ALL, CF_RESUME, CF_RMSET, CF_SETMENU, CF_IMPORT };
+
 /* Level sets: the menu for one set (what it offers depends on the set) */
 enum { SM_CODE, SM_ENTER, SM_REMOVE, SM_CANCEL };
 static int setmenu_items(int set, int *ids)
@@ -2691,6 +2755,29 @@ static void go_to_level(int set, int level)
         return;
     }
     start_level(set, level, NULL);
+}
+
+/* go to a level; in the Endless Wild it may still need growing (then a short wait) */
+static void play_level(int set, int level)
+{
+    if (set == g_wild && level >= g_sets[g_wild].n) {
+        if (level >= WILD_MAX) return;
+        g_wild_wait = level;
+        S.dirty = 1;
+        return;
+    }
+    go_to_level(set, level);
+}
+/* The Endless Wild from the title: back to the level you were on, or on to the next one */
+static void wild_play(void)
+{
+    if (g_wild < 0) return;
+    S.fav_play = 0;
+    Set *w = &g_sets[g_wild];
+    int lv = cfg.wild_last < 0 ? 0 : cfg.wild_last;
+    if (lv < w->n && w->best_moves[lv]) lv = next_level_in_set(g_wild, lv);
+    if (lv < w->n && cfg.cur_set == g_wild && cfg.cur_level == lv) { start_level(g_wild, lv, cfg.cur_moves); return; }
+    play_level(g_wild, lv);
 }
 
 /* skip from (set, level) by dir right away; keeps the quick-skip window open */
@@ -2744,6 +2831,19 @@ static void draw_confirm(void)
     char title[64], b1[64];
     const char *items[6];
     int n;
+    if (S.confirm == CF_CREDIT) {           /* the first time you play a Microban or Sasquatch set */
+        static const char *const OK[1] = { "OK" };
+        int w = 480, h = 224, x = (SCREEN_W - w) / 2 / 16 * 16, y = 112;
+        panel(x, y, w, h);
+        modal_taps(x, y, w, h, BTN_A);
+        text_c(SCREEN_W / 2, y + 28, g_credit_fam == 1 ? "MICROBAN" : "SASQUATCH", 2, BG3);
+        text_c(SCREEN_W / 2, y + 72, "Puzzles by", 2, BG2);
+        text_c(SCREEN_W / 2, y + 96, "David W. Skinner", 2, BG3);
+        text_c(SCREEN_W / 2, y + 128, "Shared freely, with credit", 2, BG2);
+        draw_menu_list(SCREEN_W / 2 - 24, y + 176, OK, 1, 0);
+        menu_taps(SCREEN_W / 2 - 24, y + 176, 96, 1, &S.confirm_sel);
+        return;
+    }
     if (S.confirm == CF_RESUME) {
         char b2[64];
         snprintf(title, sizeof title, "%s %d", g_sets[S.resume_set].name, S.resume_level + 1);
@@ -2797,6 +2897,10 @@ static int progress_ok(int set);
 static int confirm_key(SDLKey k)
 {
     if (!S.confirm) return 0;
+    if (S.confirm == CF_CREDIT) {
+        if (k == BTN_A || k == BTN_B || k == BTN_START) { S.confirm = CF_NONE; sfx_play(SFX_SELECT); }
+        return 1;
+    }
     int smi[4], n = S.confirm == CF_CHOOSE ? 3 : S.confirm == CF_SETMENU ? setmenu_items(S.sets_sel, smi) : 2;
     if (k == BTN_UP) { S.confirm_sel = (S.confirm_sel + n - 1) % n; sfx_play(SFX_MENU); }
     else if (k == BTN_DOWN) { S.confirm_sel = (S.confirm_sel + 1) % n; sfx_play(SFX_MENU); }
@@ -3842,6 +3946,18 @@ static void draw_screen(void)
     }
     draw_confirm();
     Uint32 t = now_ms();
+    if (g_wild_wait >= 0) {                 /* growing an Endless Wild level */
+        int w = 480, h = 160, x = (SCREEN_W - w) / 2 / 16 * 16, y = 160;
+        panel(x, y, w, h);
+        modal_taps(x, y, w, h, BTN_B);
+        char b[48];
+        snprintf(b, sizeof b, "%s %d", WILD_NAME, g_wild_wait + 1);
+        text_c(SCREEN_W / 2, y + 32, b, 2, BG3);
+        int dots = (int)(t / 400 % 4);
+        snprintf(b, sizeof b, "Growing a new level%.*s%*s", dots, "...", 3 - dots, "");
+        text_c(SCREEN_W / 2, y + 72, b, 2, BG2);
+        text_c(SCREEN_W / 2, y + 112, HINT("B cancel", "Esc cancel", "Tap to cancel"), 2, BG2);
+    }
     if (S.toast[0] && t < S.toast_until) {
         int w = ((text_w(S.toast, 2) + 32 + 15) / 16) * 16;
         rect((SCREEN_W - w) / 2, SCREEN_H - 48, w, 32, BG3);
@@ -3905,7 +4021,7 @@ static void leave_game(int to)
 static void change_animal(int d)
 {
     cfg.animal = (cfg.animal + 1 + d + NUM_ANIMALS + 1) % (NUM_ANIMALS + 1) - 1;
-    if (S.screen == SC_GAME && cfg.animal >= 0) { S.animal = cfg.animal; spriteset_get(&g_spr, S.tscale, S.animal); }
+    if (S.screen == SC_GAME && cfg.animal >= 0 && S.set != g_wild) { S.animal = cfg.animal; spriteset_get(&g_spr, S.tscale, S.animal); }
     sfx_play(SFX_MENU);
     save_all();
 }
@@ -3971,7 +4087,7 @@ static void on_key_game(SDLKey k)
             go_to_fav(to);
             return;
         }
-        if (k == BTN_A) { sfx_play(SFX_SELECT); go_to_level(S.set, next_level_in_set(S.set, S.level)); return; }
+        if (k == BTN_A) { sfx_play(SFX_SELECT); play_level(S.set, next_level_in_set(S.set, S.level)); return; }
         if (k == BTN_Y) { leave_game(SC_LEVELS); open_level_list(); return; }
         if (k != BTN_B) return;
         /* B: take back the last move and carry on (undo, and redo, as far as you like) */
@@ -4018,6 +4134,10 @@ static void on_key(SDLKey k)
 {
     S.dirty = 1;
     fav_sync();
+    if (g_wild_wait >= 0) {                 /* a level is growing: B gives up waiting */
+        if (k == BTN_B || k == BTN_START) { g_wild_wait = -1; sfx_play(SFX_MENU); }
+        return;
+    }
     if (confirm_key(k)) return;
     switch (S.screen) {
     case SC_GAME: on_key_game(k); break;
@@ -4031,11 +4151,12 @@ static void on_key(SDLKey k)
             sfx_play(SFX_SELECT);
             switch (S.title_sel) {
             case 0: if (g_nsets) { S.fav_play = 0; if (cfg.animal < 0) S.animal = cfg.last_animal; start_level(cfg.cur_set, cfg.cur_level, cfg.cur_moves); } break;
-            case 1: S.screen = SC_SETS; S.sets_sel = cfg.cur_set; break;
-            case 2: g_my_from_title = 1; open_levels(g_my, g_sets[g_my].n); break;   /* My levels, on the + */
-            case 3: listen_enter(); break;
-            case 4: open_options(SC_TITLE); break;
-            case 5: g_quit = 1; break;
+            case 1: wild_play(); break;
+            case 2: S.screen = SC_SETS; S.sets_sel = cfg.cur_set; break;
+            case 3: g_my_from_title = 1; open_levels(g_my, g_sets[g_my].n); break;   /* My levels, on the + */
+            case 4: listen_enter(); break;
+            case 5: open_options(SC_TITLE); break;
+            case 6: g_quit = 1; break;
             }
         }
         break;
@@ -4130,7 +4251,7 @@ static void on_key(SDLKey k)
             case O_CREDITS: if (k == BTN_A) S.screen = SC_CREDITS; break;
             case O_BACK: if (k == BTN_A) { save_all(); S.screen = S.options_return; } break;
             }
-            if (S.options_return == SC_GAME && cfg.animal >= 0) S.animal = cfg.animal;
+            if (S.options_return == SC_GAME && cfg.animal >= 0 && S.set != g_wild) S.animal = cfg.animal;
             if (S.options_return == SC_GAME) spriteset_get(&g_spr, S.tscale, S.animal);
         }
         break;
@@ -4218,8 +4339,46 @@ static SDLKey key_from_name(const char *n)
 
 /* one pass of the loop: game logic, then a redraw when something changed or the clock says so */
 static Uint32 g_last_draw;
+/* Grow Endless Wild levels a little at a time between frames: always one past the level you're on
+   (so the next is ready when you finish), the first one while you're on the title screen, and
+   quickly when you're waiting for one. */
+static void wild_tick(void)
+{
+    if (g_wild < 0) return;
+    Set *w = &g_sets[g_wild];
+    int want = 1;
+    if (cfg.wild_last >= 0) want = cfg.wild_last + 2;
+    if (S.screen == SC_GAME && S.set == g_wild && S.level + 2 > want) want = S.level + 2;
+    if (g_wild_wait >= 0 && g_wild_wait + 1 > want) want = g_wild_wait + 1;
+    if (want > WILD_MAX) want = WILD_MAX;
+    if (S.screen == SC_EDIT && Ed.checking) return;          /* the maker's solver has the CPU */
+    if (w->n < want) {
+        if (!g_wjob_on || g_wjob.n != (unsigned)w->n) { wild_job_start(&g_wjob, (unsigned)w->n); g_wjob_on = 1; }
+        Uint32 t0 = now_ms(), lim = g_wild_wait >= 0 ? 40 : 6;
+        do {
+            if (wild_job_step(&g_wjob, 800)) {
+                w->maps[w->n] = strdup(g_wjob.best.map);
+                g_wild_fw[w->n] = (unsigned short)g_wjob.best.pushes;
+                w->n++;
+                g_wjob_on = 0;
+                if (S.screen == SC_GAME && !S.clear) remember_progress();
+                save_all();
+                break;
+            }
+        } while (now_ms() - t0 < lim);
+    }
+    if (g_wild_wait >= 0 && g_wild_wait < w->n) {
+        int lv = g_wild_wait;
+        g_wild_wait = -1;
+        if (S.screen == SC_GAME && !S.clear) { remember_progress(); }
+        go_to_level(g_wild, lv);
+        S.dirty = 1;
+    }
+}
+
 static void frame_update(Uint32 t)
 {
+    wild_tick();
     game_tick();
     if (S.screen == SC_LISTEN) listen_tick();
     if (S.screen == SC_EDIT) ed_tick();
@@ -4543,6 +4702,7 @@ enum { WB_UP = 1, WB_DOWN = 2, WB_LEFT = 4, WB_RIGHT = 8, WB_A = 16, WB_B = 32, 
 #define WB_DPAD (WB_UP | WB_DOWN | WB_LEFT | WB_RIGHT)
 static int web_buttons(void)
 {
+    if (g_wild_wait >= 0) return WB_B;
     if (S.confirm) return WB_UP | WB_DOWN | WB_A | WB_B | (S.confirm == CF_RESUME && now_ms() < S.quick_until ? WB_L1 | WB_R1 : 0);
     switch (S.screen) {
     case SC_TITLE: return WB_UP | WB_DOWN | WB_A | WB_START;

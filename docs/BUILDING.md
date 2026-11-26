@@ -98,6 +98,15 @@ there are none, the known one is proven to be the fewest.
 `src/fewest.h`. The game shows the proven counts in the level list ("Fewest 23 / 7", `?` where not
 proven) and on the Clear window, with a star when your best matches one.
 
+## The Endless Wild
+
+`src/wild.c` grows the Endless Wild levels on the device: a room from 3×3 blocks, acorn spots, then a
+search backwards from the solved position that gives the fewest pushes from every position, and the
+start that needs the most switching between acorns. Level N always comes from seed N, and the maths
+is integers only, so every device grows exactly the same levels. Changing the generator changes every
+level: leave version 1 alone and bump `WILD_GEN` for a new one. The game grows the next level a few
+milliseconds at a time between frames and keeps the grown levels in the save (`wild` lines).
+
 ## Art
 
 `tools/art.py` holds every sprite as letters on a 16×16 grid and generates `src/sprites.h`. Each

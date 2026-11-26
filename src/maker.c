@@ -579,7 +579,7 @@ static uint32_t set_fingerprint(int set)
     }
     return (h ^ (h >> 20)) & 0xFFFFF;
 }
-static int progress_ok(int set) { return set >= 0 && set != g_fav && set != g_my && g_sets[set].n > 0 && g_sets[set].n < 2048; }
+static int progress_ok(int set) { return set >= 0 && set != g_fav && set != g_my && set != g_wild && g_sets[set].n > 0 && g_sets[set].n < 2048; }
 
 static int progress_code(int set, char *out)
 {
