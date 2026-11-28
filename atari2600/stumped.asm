@@ -1,16 +1,14 @@
 ; Stumped for the Atari 2600
 ; A demake of Stumped (see docs/ATARI2600.md): Microban and Wild Wood, the four main animals.
-; 16 KB E7 cartridge (M-Network, 1983): 2 KB of extra RAM holds the screen and the undo history.
+; 16 KB E7 cartridge (M-Network, 1983): 2 KB of extra RAM holds the screen, the level and the undo history.
 ; Build: python3 tools/atari_build.py && dasm atari2600/stumped.asm -f3 -oatari2600/stumped.e7
 ;
-; The screen is 20 x 15 squares, each 8 pixels wide (two playfield blocks) and 12 lines tall.
-; Four playfield layers live in RAM, each 6 columns (left PF0 PF1 PF2, right PF0 PF1 PF2) x 16 rows:
-;   W   hedges                         lines 0-1 and 10-11 of a square
-;   M1  hedges + acorns                lines 2-4
-;   M3  hedges + half of each acorn    lines 7-9 (an acorn narrows at the bottom)
-;   M2  hedges + acorns off spots + the dash of an empty spot     lines 5-6
-; so a hedge is a solid block, an acorn a block with a gap above and below, a spot a short dash in the
-; middle, and an acorn on a spot a block with a gap through its middle.
+; The screen is 20 x 15 squares, each 8 pixels wide (two playfield blocks) and 12 lines tall. The
+; even lines show the hedges (green); the odd lines between show the acorns (brown, a box of four lines),
+; so each has its own colour. A spot is green lines through the middle of its square that blink
+; slowly (three lines), so an acorn on its spot is a brown box with blinking green lines. The layers live in
+; the cartridge RAM, each 6 columns (left PF0 PF1 PF2, right PF0 PF1 PF2) x 16 rows; the game itself
+; works on bitmaps in the 256-byte RAM, and redraws the squares it changes.
 
     processor 6502
 
@@ -54,20 +52,20 @@ HOT0    = $1FE0         ; + n: ROM bank n at $1000-$17FF
 HOTRAM  = $1FE7         ; the 1 KB RAM at $1000-$17FF
 HOT256  = $1FE8         ; 256-byte RAM bank 0
 
-W_OFF   = $000
-M1_OFF  = $060
+W_OFF   = $000          ; hedges
+A_OFF   = $060          ; acorns
 SPR_OFF = $100          ; the animal, one byte per screen line (180)
-M2_OFF  = $200
-M3_OFF  = $300
-HIST_OFF = $380         ; undo history, 128 moves
+WS_OFF  = $200          ; hedges + spots (the spots' line, blinking: the spots come and go)
 ; (an indexed store that crosses a page first reads the wrong page, and a read of the write port
 ; writes to it: so nothing written with an index may cross a page)
-COL_OFF = $40           ; in the 256-byte RAM: the colour of each screen line (180)
+COL_OFF = $00           ; in the 256-byte RAM's bank 0: the colour of each screen line (180)
 
 ROWS    = 15
 STATE_PLAY = 0
 STATE_LOAD = 1
 STATE_WON  = 2
+STATE_START = 3         ; a level is to start: done at the top of the next frame
+STATE_TITLE = 4
 
 ; one line of a row: the layer's six playfield bytes for row Y, the line's colour and the animal (X)
     MAC LINE
@@ -157,8 +155,27 @@ DG1     ds 1
 DG2     ds 1
 DG3     ds 1
 RCNT    ds 1
+LMASK   ds 1
+RMASK   ds 1
 MASKN   ds 1
 STATCOL ds 1
+BMASK   ds 1
+NDIRTY  ds 1
+DIRC    ds 3
+DIRR    ds 3
+LPHASE  ds 1
+OLDC    ds 1
+OLDR    ds 1
+OLDF    ds 1
+INFO    ds 1
+SEL     ds 1                ; the title screen's choice: 0 Microban, 1 Wild Wood
+SETLV   ds 2                ; the level last played in each set
+SELT    ds 1                ; how long Select has been held
+LH      ds 1
+TA      ds 1
+SPOTON  ds 1
+SPI     ds 1
+NSPOTS  ds 1
 
 ; ---- the levels: banks 0-5 ----
     include "levels.inc"
@@ -170,13 +187,231 @@ STATCOL ds 1
     SEG BANK5
     ORG $2800
     RORG $1000
-    .byte 0
+
+; ---- the title screen: the logo, an animal, and the two sets to choose from (no cartridge RAM) ----
+    SUBROUTINE
+TitleFrame
+    lda #43
+    sta TIM64T
+    lda #0
+    sta AUDV0
+    sta AUDV1
+    sta CTRLPF
+    sta NUSIZ0
+    sta REFP0
+    sta COLUBK
+    jsr TitleInput
+    lda FRAME               ; the animals take turns, a second each
+    rol
+    rol
+    rol
+    and #3
+    tax
+    lda TANCOL,x
+    sta COLUP0
+    txa
+    asl
+    sta TA
+    asl
+    adc TA                  ; x 6
+    asl                     ; x 12
+    sta TA
+    lda #76+3
+    jsr TPosP0
+.wait
+    lda INTIM
+    bne .wait
+    sta WSYNC
+    sta VBLANK
+    ldx #50
+    jsr Blank
+    lda #$C8                ; the logo
+    sta COLUPF
+    ldy #0
+    lda #7
+    sta CNT
+    lda #5
+    sta LH
+    jsr TextBand            ; 36 lines
+    ldx #14
+    jsr Blank
+    ldy TA                  ; the animal: 13 lines
+    ldx #12
+.an
+    sta WSYNC
+    lda TANIM,y
+    sta GRP0
+    iny
+    dex
+    bne .an
+    sta WSYNC
+    lda #0
+    sta GRP0
+    ldx #18
+    jsr Blank
+    lda SEL                 ; Microban
+    eor #1
+    tax
+    lda OPTCOL,x
+    sta COLUPF
+    ldy #7
+    lda #5
+    sta CNT
+    lda #3
+    sta LH
+    jsr TextBand            ; 16 lines
+    ldx #10
+    jsr Blank
+    ldx SEL                 ; Wild Wood
+    lda OPTCOL,x
+    sta COLUPF
+    ldy #12
+    lda #5
+    sta CNT
+    jsr TextBand
+    ldx #25                 ; 198 lines in all
+    jsr Blank
+    lda #2
+    sta VBLANK
+    lda #30
+    sta TIM64T
+.wait2
+    lda INTIM
+    bne .wait2
+    rts
+
+; X blank lines
+    SUBROUTINE
+Blank
+    sta WSYNC
+    dex
+    bne Blank
+    rts
+
+; CNT rows of words from row Y, LH lines each, then a line to clear the playfield
+    SUBROUTINE
+TextBand
+.row
+    ldx LH
+.ln
+    sta WSYNC
+    lda TT0,y               ;  4
+    sta PF0                 ;  7
+    lda TT1,y               ; 11
+    sta PF1                 ; 14
+    lda TT2,y               ; 18
+    sta PF2                 ; 21
+    lda TT3,y               ; 25
+    nop                     ; 27
+    sta PF0                 ; 30
+    lda TT4,y               ; 34
+    nop
+    nop                     ; 38
+    sta PF1                 ; 41
+    lda TT5,y               ; 45
+    nop
+    nop
+    nop                     ; 51
+    sta PF2                 ; 54
+    dex                     ; 56
+    bne .ln                 ; 59
+    iny
+    dec CNT
+    bne .row
+    sta WSYNC
+    lda #0
+    sta PF0
+    sta PF1
+    sta PF2
+    rts
+
+; up and down (or Select) choose a set; the button (or Reset) starts it
+    SUBROUTINE
+TitleInput
+    lda SWCHA
+    lsr
+    lsr
+    lsr
+    lsr
+    eor #$0F
+    and #3                  ; bit 0 up, bit 1 down
+    cmp JOYPREV
+    beq .sw
+    sta JOYPREV
+    lsr
+    bcc .notup
+    lda #0
+    sta SEL
+.notup
+    lsr
+    bcc .sw
+    lda #1
+    sta SEL
+.sw
+    lda SWCHB
+    eor #3
+    and #3
+    tax
+    eor SWPREV
+    stx SWPREV
+    and SWPREV              ; new presses
+    lsr
+    bcs .start              ; Reset
+    lsr
+    bcc .fire
+    lda SEL                 ; Select
+    eor #1
+    sta SEL
+.fire
+    lda INPT4
+    bmi .up
+    lda FIREPREV
+    bne .done
+.start
+    lda #1                  ; (so the game doesn't take the press as an undo)
+    sta FIREPREV
+    ldx SEL
+    lda SETLV,x
+    sta LEVEL
+    lda #STATE_START
+    sta STATE
+    rts
+.up
+    lda #0
+    sta FIREPREV
+.done
+    rts
+
+    ALIGN 32
+    SUBROUTINE
+TPosP0
+    sta WSYNC
+    sec
+.div
+    sbc #15
+    bcs .div
+    eor #7
+    asl
+    asl
+    asl
+    asl
+    sta HMP0
+    sta RESP0
+    sta WSYNC
+    sta HMOVE
+    rts
+
+;          not chosen, chosen
+OPTCOL  .byte $F4, $1E
+;          owl  frog  fox  raccoon
+TANCOL  .byte $2C, $DC, $3A, $0C
+    include "title.inc"
     SEG BANK6
     ORG $3000
     RORG $1000
 
 ; what the player asked for this frame -> ACTION: 1-4 walk (left, right, up, down + 1), 5 undo,
-; 6 (re)start the level (Select has already changed LEVEL)
+; 6 (re)start the level (Select has already changed LEVEL), 7 the title screen
     SUBROUTINE
 ReadInput
     lda #0
@@ -188,10 +423,25 @@ ReadInput
     tax
     eor SWPREV
     stx SWPREV
-    and SWPREV
-    beq .nosw
+    and SWPREV              ; new presses
     lsr
-    bcs .restart
+    bcs .restart            ; Reset
+    txa                     ; Select: a tap goes on a level, holding it a second goes to the title
+    and #2
+    beq .selup
+    inc SELT
+    lda SELT
+    cmp #60
+    bne .nosw
+    ldx #7
+    bne .act
+.selup
+    lda SELT
+    beq .nosw
+    ldy #0
+    sty SELT
+    cmp #60
+    bcs .nosw
     lda INPT4
     bmi .next
     jsr PrevLevel
@@ -305,70 +555,67 @@ GetFrame
     rts
 
     SUBROUTINE
-; Sound, every frame. Channel 0: the bass, joined by quick arpeggios once half the acorns are home.
-; Channel 1: the drums, which come in with the first acorn home, and the sound effects.
+; Sound, every frame: slow and quiet, filling in as acorns go home.
+;   no acorn home yet: a soft bass, one chord a bar (A minor, F, C, G)
+;   one home: a soft tick on the off-beats joins it
+;   half home: a gentle arpeggio of the chord replaces the ticks
+; Channel 0 is the bass; channel 1 the ticks, the arpeggio and the sound effects.
 ; The left difficulty switch at A turns the music off.
 Sound
     dec STEPT
     bpl .frame
-    lda #7                  ; a step every 8 frames
+    lda #11                 ; a step every 12 frames
     sta STEPT
     inc STEP
     lda STEP
-    and #15
+    and #31
+    sta STEP
+    and #7
+    bne .nobass             ; the bass: the chord's root, at the start of the bar...
+    lda #6
+    bne .bass
+.nobass
+    cmp #5                  ; ...and softly again before the next
+    bne .ticks
+    lda #3
+.bass
+    sta BVOL
+    lda STEP
+    lsr
+    lsr
+    lsr
     tax
     lda BASSF,x
-    bmi .rest
     sta BNOTE
-    lda #9
-    sta BVOL
-.rest
-    lda DRUMS,x
+.ticks
+    lda STEP                ; the arpeggio note for this step
+    tax
+    lda ARPF,x
     sta DTYPE
-    beq .frame
-    lda #8
+    lda #3
     sta DVOL
 .frame
     lda FRAME
-    and #1
+    and #3
     bne .nodecay
     lda BVOL
-    cmp #3
-    bcc .nodecay
+    beq .nodecay
     dec BVOL
 .nodecay
+    lda FRAME
+    and #7
+    bne .d0
     lda DVOL
     beq .d0
     dec DVOL
 .d0
-    ; channel 0
     lda SWCHB
     and #$40
     bne .quiet0
     lda STATE
     cmp #STATE_PLAY
     bne .quiet0
-    lda LOOSE
-    asl
-    cmp TOTAL               ; half home (2 x loose <= total): arpeggios on the odd frames
-    beq .arp
-    bcs .bass
-.arp
-    lda FRAME
-    lsr
-    bcc .bass
-    lsr
-    and #3
-    tax
-    lda ARPF,x
-    sta AUDF0
-    lda #4
-    sta AUDC0
-    lda #3
-    sta AUDV0
-    bne .ch1
-.bass
-    lda #12
+    lda #12                 ; channel 0: the bass
     sta AUDC0
     lda BNOTE
     sta AUDF0
@@ -379,11 +626,10 @@ Sound
     lda #0
     sta AUDV0
 .ch1
-    ; channel 1: a sound effect, or the drums
-    lda SND
-    beq .drums
+    lda SND                 ; channel 1: a sound effect...
+    beq .music
     dec SND
-    beq .drums
+    beq .music
     lda STATE
     cmp #STATE_WON
     bne .v
@@ -393,24 +639,43 @@ Sound
     eor #$0F
     sta AUDF1
 .v
-    lda #6
+    lda #5
     sta AUDV1
     rts
-.drums
+.music
     lda SWCHB
     and #$40
+    bne .quiet1
+    lda STATE
+    cmp #STATE_PLAY
     bne .quiet1
     lda LOOSE
     cmp TOTAL
     bcs .quiet1             ; none home yet
-    ldx DTYPE
-    beq .quiet1
-    lda DRUMC,x
+    asl
+    cmp TOTAL
+    beq .arp
+    bcc .arp                ; half home: the arpeggio
+    lda STEP                ; otherwise a tick on the off-beats
+    and #3
+    cmp #2
+    bne .quiet1
+    lda STEPT
+    cmp #9
+    bcc .quiet1
+    lda #8
     sta AUDC1
-    lda DRUMF,x
+    lda #0
+    sta AUDF1
+    lda #1
+    sta AUDV1
+    rts
+.arp
+    lda #4
+    sta AUDC1
+    lda DTYPE
     sta AUDF1
     lda DVOL
-    lsr
     sta AUDV1
     rts
 .quiet1
@@ -418,14 +683,13 @@ Sound
     sta AUDV1
     rts
 
-; the bass, A minor (AUDC 12): A3 23, C4 19, D4 17, E3 31, G3 26; $FF = hold
-BASSF   .byte 23,$FF,23,$FF, 19,$FF,17,$FF, 31,$FF,26,$FF, 23,$FF,$FF,$FF
-; 1 kick, 2 snare, 3 hat
-DRUMS   .byte 1,3,2,3, 1,3,2,3, 1,3,2,3, 1,1,2,3
-DRUMC   .byte 0, 15, 8, 8
-DRUMF   .byte 0, 30, 8, 0
-; arpeggio (AUDC 4): A5 17, C6 14, E6 11, C6 14
-ARPF    .byte 17,14,11,14
+; the bass, one note a bar (AUDC 12): A3 23, F3 29, C4 19, G3 26
+BASSF   .byte 23, 29, 19, 26
+; the arpeggio, a step at a time (AUDC 4): A minor A5 C6 E6 C6, F F5 A5 C6 A5, C G5 C6 E6 C6, G D5 G5 B5 G5
+ARPF    .byte 17,14,11,14, 17,14,11,14
+        .byte 21,17,14,17, 21,17,14,17
+        .byte 19,14,11,14, 19,14,11,14
+        .byte 26,19,15,19, 26,19,15,19
 
     SUBROUTINE
 FramePrep
@@ -434,6 +698,8 @@ FramePrep
     asl
     asl
     asl
+    clc
+    adc #3                  ; (PosP0 puts a sprite 3 pixels left of x)
     jsr PosP0
     lda FACE
     sta REFP0
@@ -475,6 +741,7 @@ InitColours
     rts
 
 ; A = x position of player 0
+    ALIGN 32                ; (the timing loop must not cross a page)
     SUBROUTINE
 PosP0
     sta WSYNC
@@ -494,7 +761,9 @@ PosP0
     rts
 
 ; the shading of a row of squares, top line first
-ROWSHADE .byte $C4,$C6,$C8,$CA,$CA,$CC,$CC,$CA,$CA,$C8,$C6,$C4
+; even lines: the hedges (green), and the spots on line 6; odd lines: the acorns (brown, four lines);
+; lines 1 and 11 are black
+ROWSHADE .byte $C4,$00,$C6,$F8,$C8,$F8,$CA,$F8,$C8,$F8,$C6,$00
 ;          owl  frog  fox  raccoon
 ANIMCOL .byte $2C, $DC, $3A, $0C
 
@@ -507,6 +776,13 @@ ANIMCOL .byte $2C, $DC, $3A, $0C
     SUBROUTINE
 ; the level's size, and where it sits on the screen
 ReadHeader
+    sta HOT256+1
+    lda #0
+    ldx #BMAPEND-WALLS
+.cb
+    dex
+    sta R256W+WALLS,x
+    bne .cb
     lda #$80
     sta DMASK
     lda #6
@@ -719,255 +995,130 @@ TwoDigits
 ;          Microban  Wild Wood
 SETCOL  .byte $1C, $DC
 
-    include "sprites.inc"
 
-; ---- bank 7: its last 1.5 KB is always at $1A00-$1FFF ----
-    SEG BANK7
-    ORG $3800
-    RORG $1800
-    ds $200, 0
+; ======================================================================
+; The game's logic, on bitmaps in the 256-byte RAM's bank 1 (hedges, spots, acorns: 3 bytes a row).
+; It notes the squares it changes (DIRTY) for the fixed bank to redraw on the screen.
+; ======================================================================
+PACKED  = $00           ; (256-byte RAM bank 1) the level being read
+WALLS   = $40
+GOALS   = $6D
+ACORNS  = $9A
+BMAPEND = $C7
+SPOTS   = $C8           ; (col, row) of each spot, 28 at most
 
+; one frame of play: ACTION 6 comes back to the fixed bank if a level should (re)start
     SUBROUTINE
-Reset
-    sei
-    cld
-    ldx #0
-    txa
-.clr
-    sta 0,x
-    dex
-    bne .clr
-    dex
-    txs
-    bit HOT256
-    bit HOTRAM
-    bit HOT0+6
-    jsr InitColours
-    bit HOTRAM
+Logic
+    sta HOT256+1
     lda #0
-    sta LEVEL
-    jsr StartLoad
-
-    SUBROUTINE
-MainLoop
-    lda #2
-    sta VBLANK
-    sta VSYNC
-    sta WSYNC
-    sta WSYNC
-    sta WSYNC
-    lda #0
-    sta VSYNC
-    inc FRAME
+    sta NDIRTY
+    sta ACTION
     lda STATE
-    cmp #STATE_LOAD
-    bne .notload
-    jmp LoadFrame
-.notload
-    lda #43
-    sta TIM64T
-    jsr GameLogic
-    bit HOT0+6
-    jsr FramePrep
-    jsr BuildStatus
-    bit HOTRAM
-.wait
-    lda INTIM
-    bne .wait
-    sta WSYNC
-    sta VBLANK
-
-; ---- the picture: 15 rows of 12 lines, then 12 lines of status ----
-    ldx #179
-    ldy #ROWS-1
-    lda #2
-    sta CNT
-    SUBROUTINE
-RowLoop
-    SUBROUTINE
-SegA
-    sta WSYNC
-    LINE W_OFF
-    dec CNT
-    bne SegA
-    lda #3
-    sta CNT
-    SUBROUTINE
-SegB
-    sta WSYNC
-    LINE M1_OFF
-    dec CNT
-    bne SegB
-    lda #2
-    sta CNT
-    SUBROUTINE
-SegC
-    sta WSYNC
-    LINE M2_OFF
-    dec CNT
-    bne SegC
-    lda #3
-    sta CNT
-    SUBROUTINE
-SegD
-    sta WSYNC
-    LINE M3_OFF
-    dec CNT
-    bne SegD
-    lda #1
-    sta CNT
-    SUBROUTINE
-SegE
-    sta WSYNC
-    LINE W_OFF
-    dec CNT
-    bne SegE
-    sta WSYNC              ; the row's last line, then on to the next row
-    LINE W_OFF
-    lda #2
-    sta CNT
-    dey
-    bmi .rowsdone
-    jmp RowLoop
-.rowsdone
-    sta WSYNC
-    lda #0
-    sta PF0
-    sta PF1
-    sta PF2
-    sta GRP0
-    lda STATCOL
-    sta COLUPF
-    ldy #4
-    sta WSYNC
-.srow
-    lda #3
-    sta CNT
-.sline
-    sta WSYNC
-    lda SB0,y               ;  4
-    sta PF0                 ;  7
-    lda SB1,y               ; 11
-    sta PF1                 ; 14
-    lda #0                  ; 16
-    sta PF2                 ; 19
-    nop
-    nop
-    nop
-    nop                     ; 27
-    sta PF0                 ; 30
-    lda SB2,y               ; 34
-    nop
-    nop                     ; 38
-    sta PF1                 ; 41
-    lda SB3,y               ; 45
-    nop
-    nop                     ; 49
-    sta PF2                 ; 52
-    dec CNT                 ; 57
-    bne .sline              ; 60
-    dey
-    bpl .srow
-    sta WSYNC
-    lda #0
-    sta PF0
-    sta PF1
-    sta PF2
-
-; ---- overscan ----
-    lda #2
-    sta VBLANK
-    lda #28                 ; 24 lines (the picture is 198 lines tall)
-    sta TIM64T
-    bit HOT0+6
-    jsr Sound
-    bit HOTRAM
-.wait2
-    lda INTIM
-    bne .wait2
-    jmp MainLoop
-
-; a level is being read: the whole frame is blank, and as much of the level as time allows is drawn in
-    SUBROUTINE
-LoadFrame
-    lda #18
-    sta T1024T
-.lf
-    lda STATE
-    cmp #STATE_LOAD
-    bne .lfdone
-    lda INTIM
-    beq .lfend
-    jsr DecodeStep
-    jmp .lf
-.lfdone
-    lda INTIM
-    bne .lfdone
-.lfend
-    ldx #16
-.lfpad
-    sta WSYNC
-    dex
-    bne .lfpad
-    jmp MainLoop
-
-
-; ---- starting a level: copy its packed bytes into the 256-byte RAM, clear the screen ----
-    SUBROUTINE
-StartLoad
-    bit HOT0                ; bank 0 has the index
-    ldx LEVEL
-    lda LVLO,x
-    sta PTR
-    lda LVHI,x
-    sta PTR+1
-    lda LVSET,x
-    sta CURSET
-    lda LVNUM,x
-    sta CURNUM
-    lda LVBANK,x
-    tax
-    lda HOT0,x              ; that level's bank
-    ldy #0
-.cp
-    lda (PTR),y
-    sta R256W,y
-    iny
-    cpy #64
-    bne .cp
-    bit HOTRAM
-    lda #0
-    tax
-.clr2
-    sta RAMW,x
-    sta RAMW+$100,x
-    sta RAMW+$200,x
-    sta RAMW+$300,x
-    inx
-    bne .clr2
-    ldx #LEVELVARS_END-LOOSE-1
-.z
-    sta LOOSE,x
-    dex
-    bpl .z
-    bit HOT0+6
-    jsr ReadHeader
-    bit HOTRAM
-    lda LEVEL
-    and #3
-    sta ANIMAL
-    lda #STATE_LOAD
-    sta STATE
+    cmp #STATE_WON
+    bne .play
+    dec TIMER               ; cleared: a moment to enjoy it, then the next level
+    bne .none
+    jsr NextLevel
+    lda #6
+    sta ACTION
+    rts
+.play
+    jsr ReadInput
+    lda ACTION
+    beq .none
+    cmp #5
+    bcs .notmove
+    sec
+    sbc #1
+    jmp TryMove
+.notmove
+    bne .none
+    jmp Undo
+.none
     rts
 
-; read one square of the level onto the screen
+; X = byte of (TCOL, TROW) in a bitmap, BMASK = its bit
+    SUBROUTINE
+BitIdx
+    lda TROW
+    asl
+    adc TROW
+    sta TMP
+    lda TCOL
+    lsr
+    lsr
+    lsr
+    clc
+    adc TMP
+    tax
+    lda TCOL
+    and #7
+    tay
+    lda BITS,y
+    sta BMASK
+    rts
+
+; A = what's at (TCOL, TROW): 1 hedge (or off the board), 2 acorn, 4 spot
+    SUBROUTINE
+CellInfo
+    sta HOT256+1
+    lda TCOL
+    cmp #20
+    bcs .wall
+    lda TROW
+    cmp #ROWS
+    bcs .wall
+    jsr BitIdx
+    lda R256R+WALLS,x
+    and BMASK
+    bne .wall
+    lda R256R+ACORNS,x
+    and BMASK
+    beq .na
+    lda #2
+.na
+    sta TMP
+    lda R256R+GOALS,x
+    and BMASK
+    beq .ng
+    lda #4
+.ng
+    ora TMP
+    rts
+.wall
+    lda #1
+    rts
+
+; an acorn arrives at / leaves (TCOL, TROW), which then needs redrawing
+    SUBROUTINE
+PutAcorn
+    jsr BitIdx
+    lda R256R+ACORNS,x
+    ora BMASK
+    bne Dirty
+TakeAcorn
+    jsr BitIdx
+    lda BMASK
+    eor #$FF
+    and R256R+ACORNS,x
+Dirty
+    sta R256W+ACORNS,x
+    ldx NDIRTY
+    lda TCOL
+    sta DIRC,x
+    lda TROW
+    sta DIRR,x
+    inc NDIRTY
+    rts
+
+; reading a level: one square (or a run) at a time, into the bitmaps. LPHASE becomes 1 when done.
     SUBROUTINE
 DecodeStep
+    sta HOT256+1
     lda DRUN
     bne .have
-    bit HOT0+6
     jsr ReadSquare
-    bit HOTRAM
 .have
     lda DOX
     clc
@@ -979,7 +1130,7 @@ DecodeStep
     sta TROW
     ldx DCH
     lda SQFLAGS,x
-    sta TMP
+    sta TMPV
     beq .next
     and #8
     beq .notp
@@ -988,236 +1139,60 @@ DecodeStep
     lda TROW
     sta PROW
 .notp
-    lda TMP
+    lda TMPV
     and #16
     beq .notl
     inc LOOSE
 .notl
-    lda TMP
-    and #32
-    beq .nota
-    inc TOTAL
-.nota
-    jsr GetIdx
-    lda TMP
-    and #64
-    beq .nodash
-    lda MASK
-    and #$55
-    ora RAMR+M2_OFF,x
-    sta RAMW+M2_OFF,x
-.nodash
-    lda TMP
-    and #32
-    beq .nohalf
-    lda MASK                ; an acorn: the bottom of it, narrower
-    and #$55
-    ora RAMR+M3_OFF,x
-    sta RAMW+M3_OFF,x
-.nohalf
-    lsr TMP
+    jsr BitIdx
+    lsr TMPV
     bcc .nw
-    lda RAMR+W_OFF,x
-    ora MASK
-    sta RAMW+W_OFF,x
-    lda RAMR+M3_OFF,x
-    ora MASK
-    sta RAMW+M3_OFF,x
+    lda R256R+WALLS,x
+    ora BMASK
+    sta R256W+WALLS,x
 .nw
-    lsr TMP
-    bcc .nm1
-    lda RAMR+M1_OFF,x
-    ora MASK
-    sta RAMW+M1_OFF,x
-.nm1
-    lsr TMP
+    lsr TMPV
+    bcc .na
+    inc TOTAL
+    lda R256R+ACORNS,x
+    ora BMASK
+    sta R256W+ACORNS,x
+.na
+    lsr TMPV
     bcc .next
-    lda RAMR+M2_OFF,x
-    ora MASK
-    sta RAMW+M2_OFF,x
+    lda R256R+GOALS,x
+    ora BMASK
+    sta R256W+GOALS,x
+    lda NSPOTS              ; and in the list of spots, for blinking
+    cmp #28
+    bcs .next
+    asl
+    tax
+    lda TCOL
+    sta R256W+SPOTS,x
+    lda TROW
+    sta R256W+SPOTS+1,x
+    inc NSPOTS
 .next
     dec DRUN
     inc DCOL
     lda DCOL
     cmp DW
-    bne .dsdone
+    bne .done
     lda #0
     sta DCOL
     inc DROW
     lda DROW
     cmp DH
-    bne .dsdone
-    jsr DrawPlayer          ; all read
-    lda #STATE_PLAY
-    sta STATE
-.dsdone
-    rts
-
-; X = index of square (TCOL, TROW) in a layer, MASK = its two bits
-    SUBROUTINE
-GetIdx
-    ldx TCOL
-    lda PFMASK,x
-    sta MASK
-    lda #ROWS-1
-    sec
-    sbc TROW
-    clc
-    adc PFOFF,x
-    tax
-    rts
-
-; A = what's at (TCOL, TROW): 1 hedge (or off the board), 2 acorn, 4 spot
-    SUBROUTINE
-CellInfo
-    lda TCOL
-    cmp #20
-    bcs .wall
-    lda TROW
-    cmp #ROWS
-    bcs .wall
-    jsr GetIdx
-    lda RAMR+W_OFF,x
-    and MASK
-    bne .wall
-    lda RAMR+M1_OFF,x
-    and MASK
-    sta TMP                 ; acorn?
-    lda RAMR+M2_OFF,x
-    and MASK
-    ldy TMP
-    beq .na
-    cmp #1                  ; an acorn: on a spot if the middle is empty
-    lda #2
-    bcs .r
-    lda #6
-.r
-    rts
-.na
-    cmp #1                  ; no acorn: a spot if the middle has its dash
+    bne .done
+    lda #1                  ; all read
+    sta LPHASE
     lda #0
-    bcc .r
-    lda #4
-    rts
-.wall
-    lda #1
+    sta DCOL
+    sta DROW
+.done
     rts
 
-; an acorn arrives at / leaves (TCOL, TROW); A = what CellInfo said about the square (4 = a spot)
-PutAcorn
-    and #4
-    sta TMP
-    jsr GetIdx
-    lda RAMR+M1_OFF,x
-    ora MASK
-    sta RAMW+M1_OFF,x
-    lda MASK
-    and #$55
-    ora RAMR+M3_OFF,x
-    sta RAMW+M3_OFF,x
-    lda MASK
-    eor #$FF
-    and RAMR+M2_OFF,x
-    ldy TMP
-    bne .g                  ; on a spot: the middle is empty
-    ora MASK                ; off a spot: solid
-.g
-    sta RAMW+M2_OFF,x
-    rts
-TakeAcorn
-    and #4
-    sta TMP
-    jsr GetIdx
-    lda MASK
-    eor #$FF
-    sta MASKN
-    and RAMR+M1_OFF,x
-    sta RAMW+M1_OFF,x
-    lda MASKN
-    and RAMR+M3_OFF,x
-    sta RAMW+M3_OFF,x
-    lda MASKN
-    and RAMR+M2_OFF,x
-    ldy TMP
-    beq .t
-    sta TMP                 ; a spot again: its dash
-    lda MASK
-    and #$55
-    ora TMP
-.t
-    sta RAMW+M2_OFF,x
-    rts
-
-; the animal into its screen column (A = 0 to erase)
-    SUBROUTINE
-ErasePlayer
-    lda #0
-    beq DrawP
-    SUBROUTINE
-DrawPlayer
-    bit HOT0+6
-    jsr GetFrame
-    bit HOTRAM
-    lda #1
-    SUBROUTINE
-DrawP
-    sta TMPV
-    lda PROW
-    asl
-    asl
-    sta TMP
-    asl
-    adc TMP                 ; 12 x row
-    sta TMP
-    lda #179
-    sec
-    sbc TMP
-    tax
-    ldy #0
-.dp
-    lda TMPV
-    beq .dz
-    lda FRAMEBUF,y
-.dz
-    sta RAMW+SPR_OFF,x
-    dex
-    iny
-    cpy #12
-    bne .dp
-    rts
-
-; ---- playing ----
-    SUBROUTINE
-GameLogic
-    lda STATE
-    cmp #STATE_WON
-    bne .play
-    dec TIMER               ; cleared: a moment to enjoy it, then the next level
-    bne .none
-    bit HOT0+6
-    jsr NextLevel
-    bit HOTRAM
-    jmp StartLoad
-.play
-    bit HOT0+6
-    jsr ReadInput
-    bit HOTRAM
-    lda ACTION
-    beq .none
-    cmp #5
-    bcs .notmove
-    sec
-    sbc #1
-    jmp TryMove
-.notmove
-    bne .notundo
-    jmp Undo
-.notundo
-    jmp StartLoad           ; 6: (re)start the level
-.none
-    rts
-
-; walk or push in direction A (0 left, 1 right, 2 up, 3 down)
     SUBROUTINE
 TryMove
     sta DIR
@@ -1291,7 +1266,6 @@ TryMove
     bne .step
     inc PUSHES+1
 .step
-    jsr ErasePlayer
     lda T1C
     sta PCOL
     lda T1R
@@ -1299,23 +1273,20 @@ TryMove
     lda STEPF
     eor #1
     sta STEPF
-    jsr DrawPlayer
     inc MOVES
     bne .m
     inc MOVES+1
 .m
     lda DIR                 ; remember it for undo
     ora PUSHF
-    pha
-    lda HHEAD
-    and #$7F
-    tax
-    pla
-    sta RAMW+HIST_OFF,x
+    sta HOT256+2            ; the history is in the 256-byte RAM's bank 2
+    ldx HHEAD
+    sta R256W,x
+    sta HOT256+1
     inc HHEAD
     inc HCOUNT
-    bpl .h
-    dec HCOUNT              ; 127 at most
+    bne .h
+    dec HCOUNT              ; 255 at most
 .h
     lda PUSHF
     beq .snd
@@ -1355,16 +1326,17 @@ Undo
     beq .u
     dec HCOUNT
     dec HHEAD
-    lda HHEAD
-    and #$7F
-    tax
-    lda RAMR+HIST_OFF,x
-    sta TMPV
+    ldx HHEAD
+    sta HOT256+2
+    lda R256R,x
+    sta HOT256+1
+    tay
     and #3
     sta DIR
-    jsr ErasePlayer
-    lda TMPV
+    tya
     and #4
+    sta PUSHF
+    lda PUSHF
     beq .back
     ldy DIR                 ; the acorn in front comes back
     lda PCOL
@@ -1415,20 +1387,503 @@ Undo
     dec MOVES+1
 .u4
     dec MOVES
-    jsr DrawPlayer
 .u
     rts
 
-; ---- tables ----
+
 DXT     .byte $FF, 1, 0, 0
 DYT     .byte 0, 0, $FF, 1
-; flags for each kind of square: 1 hedge (W), 2 M1, 4 M2, 8 the animal, 16 a loose acorn, 32 an acorn,
-; 64 a spot's dash in M2 (one of the square's two blocks)
-;          grass hedge acorn  spot  acorn+spot  animal  animal+spot
-SQFLAGS .byte 0, 7, 2+4+16+32, 64, 2+32, 8, 64+8
+BITS    .byte $80, $40, $20, $10, $08, $04, $02, $01
+; for each kind of square (grass, hedge, acorn, spot, acorn on spot, animal, animal on spot):
+; 1 hedge, 2 acorn, 4 spot, 8 the animal, 16 a loose acorn
+SQFLAGS .byte 0, 1, 2+16, 4, 2+4, 8, 4+8
+    include "sprites.inc"
+
+; ---- bank 7: its last 1.5 KB is always at $1A00-$1FFF ----
+    SEG BANK7
+    ORG $3800
+    RORG $1800
+    ds $200, 0
+
+    SUBROUTINE
+Reset
+    sei
+    cld
+    ldx #0
+    txa
+.clr
+    sta 0,x
+    dex
+    bne .clr
+    dex
+    txs
+    lda HOT0+5              ; (an LDA and STA of the hotspots let emulators tell this is an E7 cartridge)
+    sta HOTRAM
+    sta HOT256
+    bit HOT0+6
+    jsr InitColours
+    sta HOTRAM
+    lda #FIRST_WILD
+    sta SETLV+1
+    lda #STATE_TITLE        ; (SETLV and SEL are 0: Microban 1)
+    sta STATE
+    lda #1
+    sta FIREPREV
+
+    SUBROUTINE
+MainLoop
+    lda #2
+    sta VBLANK
+    sta VSYNC
+    sta WSYNC
+    sta WSYNC
+    sta WSYNC
+    lda #0
+    sta VSYNC
+    inc FRAME
+    lda STATE
+    cmp #STATE_TITLE
+    bne .nottitle
+    bit HOT0+5
+    jsr TitleFrame
+    sta HOTRAM
+    jmp MainLoop
+.nottitle
+    cmp #STATE_LOAD
+    bcc .notload            ; STATE_LOAD or STATE_START
+    cmp #STATE_WON
+    beq .notload
+    jmp LoadFrame
+.notload
+    lda #43
+    sta TIM64T
+    jsr GameLogic
+    bit HOT0+6
+    jsr FramePrep
+    sta HOTRAM
+    sta HOT256
+.wait
+    lda INTIM
+    bne .wait
+    sta WSYNC
+    sta VBLANK
+
+; ---- the picture: 15 rows of 12 lines, every other line a different layer and colour ----
+    ldx #179
+    ldy #ROWS-1
+RowLoop
+    sta WSYNC
+    LINE W_OFF              ; 0 hedges
+    sta WSYNC
+    LINE A_OFF              ; 1 (black)
+    sta WSYNC
+    LINE W_OFF              ; 2
+    sta WSYNC
+    LINE A_OFF              ; 3 acorns
+    sta WSYNC
+    LINE WS_OFF             ; 4 hedges and spots
+    sta WSYNC
+    LINE A_OFF              ; 5 acorns
+    sta WSYNC
+    LINE WS_OFF             ; 6 hedges and spots
+    sta WSYNC
+    LINE A_OFF              ; 7 acorns
+    sta WSYNC
+    LINE WS_OFF             ; 8 hedges and spots
+    sta WSYNC
+    LINE A_OFF              ; 9 acorns
+    sta WSYNC
+    LINE W_OFF              ; 10
+    sta WSYNC
+    LINE A_OFF              ; 11 (black)
+    dey
+    bmi .rowsdone
+    jmp RowLoop
+.rowsdone
+    sta WSYNC
+    lda #0
+    sta PF0
+    sta PF1
+    sta PF2
+    sta GRP0
+    lda STATCOL
+    sta COLUPF
+    ldy #4
+    sta WSYNC
+.srow
+    lda #3
+    sta CNT
+.sline
+    sta WSYNC
+    lda SB0,y               ;  4
+    sta PF0                 ;  7
+    lda SB1,y               ; 11
+    sta PF1                 ; 14
+    lda #0                  ; 16
+    sta PF2                 ; 19
+    nop
+    nop
+    nop
+    nop                     ; 27
+    sta PF0                 ; 30
+    lda SB2,y               ; 34
+    nop
+    nop                     ; 38
+    sta PF1                 ; 41
+    lda SB3,y               ; 45
+    nop
+    nop                     ; 49
+    sta PF2                 ; 52
+    dec CNT                 ; 57
+    bne .sline              ; 60
+    dey
+    bpl .srow
+    sta WSYNC
+    lda #0
+    sta PF0
+    sta PF1
+    sta PF2
+
+; ---- overscan ----
+    lda #2
+    sta VBLANK
+    lda #30                 ; 26 lines (the picture is 198 lines tall)
+    sta TIM64T
+    ; the squares the last move changed (a move takes most of VBLANK); if none, the spots' blinking
+    lda NDIRTY
+    beq .blink
+.dirty
+    ldx NDIRTY
+    beq .nodirty
+    dec NDIRTY
+    lda DIRC-1,x
+    sta TCOL
+    lda DIRR-1,x
+    sta TROW
+    jsr Redraw
+    jmp .dirty
+.blink
+    jsr BlinkSpots
+.nodirty
+    bit HOT0+6
+    jsr BuildStatus
+    jsr Sound
+    sta HOTRAM
+.wait2
+    lda INTIM
+    bne .wait2
+    jmp MainLoop
+
+; a level is being read: the whole frame is blank. First the bitmaps (bank 6), then the screen.
+    SUBROUTINE
+LoadFrame
+    lda #18
+    sta T1024T
+    lda STATE
+    cmp #STATE_START
+    bne .lf
+    jsr StartLoad
+.lf
+    lda STATE
+    cmp #STATE_LOAD
+    bne .lfdone
+    lda INTIM
+    beq .lfend
+    lda LPHASE
+    bne .draw
+    bit HOT0+6
+    jsr DecodeStep
+    sta HOTRAM
+    jmp .lf
+.draw
+    lda DOX
+    clc
+    adc DCOL
+    sta TCOL
+    lda DOY
+    clc
+    adc DROW
+    sta TROW
+    jsr Redraw
+    inc DCOL
+    lda DCOL
+    cmp DW
+    bne .lf
+    lda #0
+    sta DCOL
+    inc DROW
+    lda DROW
+    cmp DH
+    bne .lf
+    lda PROW                ; all drawn
+    jsr DrawPlayer
+    lda #STATE_PLAY
+    sta STATE
+    jmp .lf
+.lfdone
+    lda INTIM
+    bne .lfdone
+.lfend
+    ldx #16
+.lfpad
+    sta WSYNC
+    dex
+    bne .lfpad
+    jmp MainLoop
+
+; ---- starting a level: copy its packed bytes into the 256-byte RAM, clear the screen ----
+    SUBROUTINE
+StartLoad
+    bit HOT0                ; bank 0 has the index
+    ldx LEVEL
+    lda LVLO,x
+    sta PTR
+    lda LVHI,x
+    sta PTR+1
+    lda LVSET,x
+    sta CURSET
+    lda LVNUM,x
+    sta CURNUM
+    lda LVBANK,x
+    tax
+    lda HOT0,x              ; that level's bank
+    sta HOT256+1
+    ldy #0
+.cp
+    lda (PTR),y
+    sta R256W,y
+    iny
+    cpy #64
+    bne .cp
+    sta HOTRAM
+    lda #0
+    tax
+.clr2
+    sta RAMW,x
+    sta RAMW+$100,x
+    sta RAMW+$200,x
+    sta RAMW+$300,x
+    inx
+    bne .clr2
+    ldx #LEVELVARS_END-LOOSE-1
+.z
+    sta LOOSE,x
+    dex
+    bpl .z
+    sta LPHASE
+    sta NSPOTS
+    sta SPI
+    bit HOT0+6
+    jsr ReadHeader
+    sta HOTRAM
+    lda LEVEL
+    and #3
+    sta ANIMAL
+    ldx CURSET
+    lda LEVEL
+    sta SETLV,x
+    lda #STATE_LOAD
+    sta STATE
+    rts
+
+; ---- playing: the logic is in bank 6; here the animal is redrawn (the squares, in the overscan) ----
+    SUBROUTINE
+GameLogic
+    lda PROW
+    sta OLDR
+    lda STEPF
+    sta OLDF
+    lda PCOL
+    sta OLDC
+    bit HOT0+6
+    jsr Logic
+    sta HOTRAM
+    lda ACTION
+    cmp #6
+    bne .nr
+    lda #STATE_START        ; (not now: there's no time left in this frame for it)
+    sta STATE
+    rts
+.nr
+    cmp #7                  ; Select held: back to the title screen
+    bne .nt
+    lda #STATE_TITLE
+    sta STATE
+    lda CURSET
+    sta SEL
+    rts
+.nt
+.sprite
+    lda PROW
+    cmp OLDR
+    bne .moved
+    lda PCOL
+    cmp OLDC
+    bne .moved
+    lda STEPF
+    cmp OLDF
+    beq .done
+.moved
+    lda OLDR
+    jsr ErasePlayer
+    lda PROW
+    jsr DrawPlayer
+.done
+    rts
+
+; X = index of square (TCOL, TROW) in a layer, MASK = its two bits, LMASK = its left block
+    SUBROUTINE
+GetIdx
+    ldx TCOL
+    lda PFMASK,x
+    sta MASK
+    ldy #$55                ; the left block: the low bit of the pair in PF0 and PF2,
+    txa                     ; the high bit in PF1 (squares 2-5 and 12-15)
+    cmp #10
+    bcc .h
+    sbc #10
+.h
+    cmp #2
+    bcc .lm
+    cmp #6
+    bcs .lm
+    ldy #$AA
+.lm
+    tya
+    and MASK
+    sta LMASK
+    lda MASK
+    eor #$FF
+    sta MASKN
+    lda #ROWS-1
+    sec
+    sbc TROW
+    clc
+    adc PFOFF,x
+    tax
+    rts
+
+; one square of the screen from the bitmaps: (TCOL, TROW)
+    MAC PUTL                ; layer {1} gets the bits in A for this square
+    sta TMP
+    lda RAMR+{1},x
+    and MASKN
+    ora TMP
+    sta RAMW+{1},x
+    ENDM
+    SUBROUTINE
+Redraw
+    bit HOT0+6
+    jsr CellInfo            ; 1 hedge, 2 acorn, 4 spot
+    sta HOTRAM
+    sta INFO
+    jsr GetIdx
+    lda INFO
+    and #1
+    beq .w
+    lda MASK
+.w
+    PUTL W_OFF
+    lda INFO
+    and #2
+    beq .a
+    lda MASK
+.a
+    PUTL A_OFF
+    lda INFO                ; hedges and spots: a spot shows while the spots are lit
+    lsr
+    bcs .ws
+    and #2
+    beq .ws0
+    lda SPOTON
+    beq .ws0
+.ws
+    lda MASK
+    .byte $2C
+.ws0
+    lda #0
+    PUTL WS_OFF
+    rts
+
+; the spots blink: a few of them a frame are switched to the current state
+    SUBROUTINE
+BlinkSpots
+    lda FRAME
+    and #$20
+    sta SPOTON
+    sta HOT256+1
+    lda #2
+    sta CNT
+.b
+    lda SPI
+    cmp NSPOTS
+    bcc .ok
+    lda #0
+    sta SPI
+    cmp NSPOTS
+    beq .done               ; no spots
+.ok
+    asl
+    tax
+    lda R256R+SPOTS,x
+    sta TCOL
+    lda R256R+SPOTS+1,x
+    sta TROW
+    inc SPI
+    jsr GetIdx
+    lda #0
+    ldy SPOTON
+    beq .off
+    lda MASK
+.off
+    PUTL WS_OFF
+    dec CNT
+    bne .b
+.done
+    rts
+
+; the animal into its screen column at row A, or out of it
+    SUBROUTINE
+ErasePlayer
+    ldx #0
+    beq DrawP
+DrawPlayer
+    pha
+    bit HOT0+6
+    jsr GetFrame
+    sta HOTRAM
+    pla
+    ldx #1
+DrawP
+    stx TMPV
+    asl
+    asl
+    sta TMP
+    asl
+    adc TMP                 ; 12 x row
+    sta TMP
+    lda #179
+    sec
+    sbc TMP
+    tax
+    ldy #0
+.dp
+    lda TMPV
+    beq .dz
+    lda FRAMEBUF,y
+.dz
+    sta RAMW+SPR_OFF,x
+    dex
+    iny
+    cpy #12
+    bne .dp
+    rts
+
+; ---- tables ----
 ; which playfield byte (layer column x 16) and bits hold each of the 20 squares
 PFOFF   .byte 0,0, 16,16,16,16, 32,32,32,32, 48,48, 64,64,64,64, 80,80,80,80
 PFMASK  .byte $30,$C0, $C0,$30,$0C,$03, $03,$0C,$30,$C0, $30,$C0, $C0,$30,$0C,$03, $03,$0C,$30,$C0
+
     IF . > $1FE0
     ECHO "the fixed bank is too full by", . - $1FE0
     ERR

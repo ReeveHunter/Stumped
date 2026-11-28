@@ -130,6 +130,51 @@ DIGITS = ["111101101101111", "010110010010111", "111001111100111", "111001111001
           "000000000000000"]   # 10: blank
 
 
+# the title screen: the logo (7 rows) and the two sets (5 rows each), as playfield blocks
+BIG = {  # 7 rows, any width
+ "S": ["XXXX","X...","X...","XXXX","...X","...X","XXXX"],
+ "T": ["XXX",".X.",".X.",".X.",".X.",".X.",".X."],
+ "U": ["X..X","X..X","X..X","X..X","X..X","X..X","XXXX"],
+ "M": ["X...X","XX.XX","X.X.X","X...X","X...X","X...X","X...X"],
+ "P": ["XXXX","X..X","X..X","XXXX","X...","X...","X..."],
+ "E": ["XXXX","X...","X...","XXX.","X...","X...","XXXX"],
+ "D": ["XXX.","X..X","X..X","X..X","X..X","X..X","XXX."],
+}
+SMALL = {  # 5 rows
+ "M": ["X...X","XX.XX","X.X.X","X...X","X...X"], "I": ["X","X","X","X","X"],
+ "C": ["XXX","X..","X..","X..","XXX"], "R": ["XX.","X.X","XX.","X.X","X.X"],
+ "O": ["XXX","X.X","X.X","X.X","XXX"], "B": ["XX.","X.X","XX.","X.X","XX."],
+ "A": [".X.","X.X","XXX","X.X","X.X"], "N": ["X..X","XX.X","X.XX","X..X","X..X"],
+ "W": ["X...X","X...X","X.X.X","XX.XX","X...X"], "L": ["X..","X..","X..","X..","XXX"],
+ "D": ["XX.","X.X","X.X","X.X","XX."], " ": ["",""," "," "," "],
+}
+
+
+def text_rows(word, font, h):
+    rows = [""] * h
+    for i, ch in enumerate(word):
+        g = font[ch]
+        w = max(len(r) for r in g)
+        for y in range(h):
+            rows[y] += (g[y] if y < len(g) else "").ljust(w, ".") + ("." if i < len(word) - 1 else "")
+    w = max(map(len, rows))
+    assert w <= 40, (word, w)
+    left = (40 - w) // 2
+    return [("." * left + r).ljust(40, ".") for r in rows]
+
+
+def pf_bytes(row):
+    """40 blocks -> PF0 PF1 PF2 for the left half, then the right half"""
+    bit = lambda i: 1 if row[i] == "X" else 0
+    out = []
+    for half in (0, 20):
+        r = lambda i: bit(half + i)
+        out.append(sum(r(i) << (4 + i) for i in range(4)))           # PF0: bits 4-7, left to right
+        out.append(sum(r(4 + i) << (7 - i) for i in range(8)))       # PF1: bits 7-0
+        out.append(sum(r(12 + i) << i for i in range(8)))            # PF2: bits 0-7
+    return out
+
+
 def main():
     sets = dict(P.load_sets(os.path.join(ROOT, "levels")))
     levels = []          # (set index, original number, bytes)
@@ -180,6 +225,16 @@ def main():
             f.write(label + "\n")
             for d in DIGITS:
                 f.write("    .byte " + ",".join(f"${fn(d[r * 3:r * 3 + 3]):02X}" for r in range(5)) + "\n")
+    rows = text_rows("STUMPED", BIG, 7) + text_rows("MICROBAN", SMALL, 5) + text_rows("WILD WOOD", SMALL, 5)
+    cols = list(zip(*[pf_bytes(r) for r in rows]))
+    with open(os.path.join(OUT, "title.inc"), "w") as f:
+        f.write("; made by tools/atari_build.py: the title screen's words as playfield bytes, a row each\n")
+        f.write("; rows 0-6 the logo, 7-11 Microban, 12-16 Wild Wood\n")
+        for k, c in enumerate(cols):
+            f.write(f"TT{k}  .byte " + ",".join(f"${v:02X}" for v in c) + "\n")
+        f.write("TANIM\n")
+        for a in ORDER:
+            f.write("    .byte " + ",".join(f"${v:02X}" for v in sprite_bytes(ANIMALS[a][0])) + f"   ; {a}\n")
     print(f"{n} levels; bank use: {used}")
 
 
