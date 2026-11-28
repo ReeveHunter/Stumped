@@ -59,6 +59,10 @@ WS_OFF  = $200          ; hedges + spots (the spots' line, blinking: the spots c
 ; (an indexed store that crosses a page first reads the wrong page, and a read of the write port
 ; writes to it: so nothing written with an index may cross a page)
 COL_OFF = $00           ; in the 256-byte RAM's bank 0: the colour of each screen line (180)
+SB0     = $B4           ; and the status line: PF0 left, PF1 left, PF1 right, PF2 right per font row
+SB1     = $B9
+SB2     = $BE
+SB3     = $C3
 
 ROWS    = 15
 STATE_PLAY = 0
@@ -143,14 +147,19 @@ STEP    ds 1
 STEPT   ds 1
 BNOTE   ds 1
 BVOL    ds 1
-DTYPE   ds 1
-DVOL    ds 1
+AVOL    ds 1                ; the arpeggio: volume, the note sounding, this one and the last
+ANOTE   ds 1
+CURN    ds 1
+PRVN    ds 1
+TF      ds 1                ; frames since the arpeggio's note
+GR      ds 1                ; frames of grace note left
+GNOTE   ds 1
+TV      ds 1                ; frames of tick left
+BAR     ds 1
+ASTAGE  ds 1                ; 0 no arpeggio, 2 slow, 3 fast (changes at the start of a bar)
+RND     ds 1
 ACTION  ds 1
 FRAMEBUF ds 12
-SB0     ds 5                ; the status line: PF0 left, PF1 left, PF1 right, PF2 right per font row
-SB1     ds 5
-SB2     ds 5
-SB3     ds 5
 DG1     ds 1
 DG2     ds 1
 DG3     ds 1
@@ -183,7 +192,385 @@ NSPOTS  ds 1
     SEG BANK4
     ORG $2000
     RORG $1000
-    .byte 0
+
+; ======================================================================
+; The music, every frame. Each set has its own tune, in A minor:
+;   Microban, in two parts: Am7 Fmaj7 Cmaj7 G | Am G Fmaj7 E
+;   Wild Wood, the falling bass: Am G Fmaj7 E
+; It fills in as acorns go home:
+;   none home   the bass: the root on the beat, the fifth halfway, now and then a note leading on
+;   one home    soft ticks on the off-beats, in the bass's quiet moments
+;   half home   a slow arpeggio (a note every other step), from the next bar
+;   3/4 home    a quicker arpeggio (a note every step), from the next bar
+; The arpeggio has an echo (the note again, then the note before it), skips a note now and then and
+; sometimes flicks in from a neighbouring note. Channel 0: the bass and the ticks. Channel 1: the
+; arpeggio and the sound effects. The left difficulty switch at A turns the music off.
+; A note is a byte: the pitch (AUDF) in bits 0-4; bit 7 set for the lower tone (AUDC 12), else AUDC 4.
+; ======================================================================
+    SUBROUTINE
+Sound
+    jsr Random
+    dec STEPT
+    bmi .step
+    jmp .frame
+.step
+    lda #11                 ; a step every 12 frames, 8 steps a bar
+    sta STEPT
+    inc STEP
+    lda STEP
+    and #7
+    sta STEP
+    bne .notbar
+    ; a new bar: the next chord, and the arpeggio's stage
+    inc BAR
+    ldx CURSET
+    lda BAR
+    cmp PLEN,x
+    bcc .b
+    lda #0
+    sta BAR
+.b
+    lda LOOSE               ; home = TOTAL - LOOSE
+    asl
+    cmp TOTAL
+    beq .half
+    bcs .none               ; less than half home
+.half
+    lda LOOSE
+    asl
+    asl
+    cmp TOTAL               ; 4 x loose <= total: three quarters home
+    beq .fast
+    bcc .fast
+    lda #2
+    .byte $2C
+.fast
+    lda #3
+    .byte $2C
+.none
+    lda #0
+    sta ASTAGE
+.notbar
+    jsr Chord               ; X = this bar's chord, Y = the next one's
+    ; the bass
+    lda STEP
+    bne .b4
+    lda ROOT,x
+    sta BNOTE
+    lda #6
+    sta BVOL
+    bne .ticks
+.b4
+    cmp #4
+    bne .b7
+    lda FIFTH,x
+    sta BNOTE
+    lda #4
+    sta BVOL
+    bne .ticks
+.b7
+    cmp #7
+    bne .ticks
+    lda RND
+    cmp #90
+    bcs .ticks
+    lda FIFTH,y             ; a note leading to the next chord
+    sta BNOTE
+    lda #2
+    sta BVOL
+.ticks
+    lda LOOSE
+    cmp TOTAL
+    bcs .arp                ; none home yet
+    lda STEP
+    and #3
+    cmp #2
+    bne .arp
+    lda #3
+    sta TV
+.arp
+    ; the arpeggio
+    lda ASTAGE
+    beq .frame
+    cmp #3
+    beq .quick
+    lda STEP                ; slow: a note on the even steps
+    lsr
+    bcs .frame
+    sta TMP
+    txa
+    asl
+    asl
+    adc TMP
+    tay
+    lda SLOW,y
+    ldy #4
+    bne .note
+.quick
+    txa
+    asl
+    asl
+    asl
+    adc STEP
+    tay
+    lda FAST,y
+    ldy #3
+.note
+    sta TMP
+    lda RND                 ; now and then a note is left out (the last one rings on)
+    cmp #40
+    bcc .frame
+    lda CURN
+    sta PRVN
+    lda TMP
+    sta CURN
+    sta ANOTE
+    sty AVOL
+    lda #0
+    sta TF
+    lda RND
+    cmp #75                 ; (40 to 75: a grace note first)
+    bcs .frame
+    lda CURN
+    jsr Grace
+    sta GNOTE
+    lda #2
+    sta GR
+
+.frame
+    lda FRAME
+    and #3
+    bne .nb
+    lda BVOL
+    beq .nb
+    dec BVOL
+.nb
+    lda FRAME
+    and #7
+    bne .na
+    lda AVOL
+    beq .na
+    dec AVOL
+.na
+    ; the echo
+    inc TF
+    lda ASTAGE
+    cmp #2
+    bne .e3
+    lda TF
+    cmp #8
+    bne .e2
+    lda CURN
+    sta ANOTE
+    lda #2
+    sta AVOL
+    bne .eend
+.e2
+    cmp #16
+    bne .eend
+    lda PRVN
+    beq .eend
+    sta ANOTE
+    lda #1
+    sta AVOL
+    bne .eend
+.e3
+    lda TF
+    cmp #6
+    bne .eend
+    lda PRVN
+    beq .eend
+    sta ANOTE
+    lda #1
+    sta AVOL
+.eend
+    ; channel 0: the bass, and a tick when it's quiet
+    lda SWCHB
+    and #$40
+    bne .quiet0
+    lda STATE
+    bne .quiet0
+    lda TV
+    beq .bass
+    dec TV
+    lda BVOL
+    bne .bass
+    lda #8
+    sta AUDC0
+    lda #0
+    sta AUDF0
+    lda #1
+    sta AUDV0
+    bne .ch1
+.bass
+    lda #12
+    sta AUDC0
+    lda BNOTE
+    and #31
+    sta AUDF0
+    lda BVOL
+    sta AUDV0
+    jmp .ch1
+.quiet0
+    lda #0
+    sta AUDV0
+.ch1
+    lda SND                 ; channel 1: a sound effect...
+    beq .music
+    dec SND
+    beq .music
+    lda STATE
+    cmp #STATE_WON
+    bne .v
+    lda SND                 ; the clear: a rising run
+    lsr
+    lsr
+    eor #$0F
+    sta AUDF1
+.v
+    lda #5
+    sta AUDV1
+    rts
+.music
+    lda SWCHB               ; ...or the arpeggio
+    and #$40
+    bne .quiet1
+    lda STATE
+    bne .quiet1
+    lda ASTAGE
+    beq .quiet1
+    lda ANOTE
+    ldx GR
+    beq .play
+    dec GR
+    lda GNOTE
+.play
+    tay
+    and #31
+    sta AUDF1
+    lda #4
+    cpy #$80
+    bcc .t
+    lda #12
+.t
+    sta AUDC1
+    lda AVOL
+    sta AUDV1
+    rts
+.quiet1
+    lda #0
+    sta AUDV1
+    rts
+
+; X = this bar's chord, Y = the next bar's
+    SUBROUTINE
+Chord
+    lda CURSET
+    beq .m
+    lda BAR                 ; Wild Wood
+    and #3
+    tax
+    lda PROGW,x
+    pha
+    inx
+    txa
+    and #3
+    tax
+    lda PROGW,x
+    tay
+    pla
+    tax
+    rts
+.m
+    lda BAR                 ; Microban
+    and #7
+    tax
+    lda PROGM,x
+    pha
+    inx
+    txa
+    and #7
+    tax
+    lda PROGM,x
+    tay
+    pla
+    tax
+    rts
+
+; the note a grace note comes from (A = the note)
+    SUBROUTINE
+Grace
+    ldy #GRACES-1
+.g
+    cmp GFROM,y
+    beq .f
+    dey
+    bpl .g
+    rts                     ; none: the note itself
+.f
+    lda GTO,y
+    rts
+
+; an 8-bit random number in RND
+    SUBROUTINE
+Random
+    lda RND
+    bne .r
+    lda #$A5
+.r
+    lsr
+    bcc .s
+    eor #$B4
+.s
+    sta RND
+    rts
+
+; notes: AUDC 4 (as is) or AUDC 12 ($80 + pitch)
+N_A3 = $80+23
+N_B3 = $80+20
+N_C4 = $80+19
+N_D4 = $80+17
+N_E3 = $80+31
+N_F3 = $80+29
+N_G3 = $80+26
+N_E4 = $80+15
+N_F4 = $80+14
+N_A4 = $80+11
+N_B4 = 31
+N_C5 = 29
+N_D5 = 26
+N_E5 = 23
+N_G5 = 19
+N_GS5 = 18
+N_A5 = 17
+N_B5 = 15
+N_C6 = 14
+N_E6 = 11
+N_G6 = 9
+
+; the chords: 0 Am7, 1 Am, 2 Fmaj7, 3 Cmaj7, 4 G, 5 E
+ROOT    .byte N_A3, N_A3, N_F3, N_C4, N_G3, N_E3
+FIFTH   .byte N_E3, N_E3, N_C4, N_G3, N_D4, N_B3
+FAST    .byte N_A5,N_C6,N_E6,N_G6,N_E6,N_C6,N_A5,N_E5
+        .byte N_A5,N_C6,N_E6,N_C6,N_A5,N_C6,N_E6,N_A5
+        .byte N_F4,N_A4,N_C5,N_E5,N_C5,N_A4,N_F4,N_C5
+        .byte N_C5,N_E5,N_G5,N_B5,N_G5,N_E5,N_C5,N_G5
+        .byte N_D5,N_G5,N_B5,N_D5,N_G5,N_B5,N_D5,N_B4
+        .byte N_E5,N_GS5,N_B5,N_E6,N_B5,N_GS5,N_E5,N_B4
+SLOW    .byte N_A5,N_E6,N_G6,N_C6
+        .byte N_A5,N_E6,N_C6,N_E5
+        .byte N_F4,N_C5,N_E5,N_A4
+        .byte N_C5,N_G5,N_B5,N_E5
+        .byte N_D5,N_B5,N_G5,N_D5
+        .byte N_E5,N_B5,N_GS5,N_E6
+; the tunes (chord numbers): Microban in two parts, Wild Wood the falling bass
+PROGM   .byte 0, 2, 3, 4, 1, 4, 2, 5
+PROGW   .byte 1, 4, 2, 5
+PLEN    .byte 8, 4
+; grace notes: from the note below (or near) in the chord's scale
+GFROM   .byte N_A5,N_C6,N_E6,N_G6,N_E5,N_F4,N_A4,N_C5,N_B5,N_G5,N_D5,N_B4,N_GS5
+GTO     .byte N_G5,N_B5,N_C6,N_E6,N_D5,N_E4,N_F4,N_B4,N_A5,N_E5,N_C5,N_A4,N_E5
+GRACES  = 13
     SEG BANK5
     ORG $2800
     RORG $1000
@@ -555,143 +942,6 @@ GetFrame
     rts
 
     SUBROUTINE
-; Sound, every frame: slow and quiet, filling in as acorns go home.
-;   no acorn home yet: a soft bass, one chord a bar (A minor, F, C, G)
-;   one home: a soft tick on the off-beats joins it
-;   half home: a gentle arpeggio of the chord replaces the ticks
-; Channel 0 is the bass; channel 1 the ticks, the arpeggio and the sound effects.
-; The left difficulty switch at A turns the music off.
-Sound
-    dec STEPT
-    bpl .frame
-    lda #11                 ; a step every 12 frames
-    sta STEPT
-    inc STEP
-    lda STEP
-    and #31
-    sta STEP
-    and #7
-    bne .nobass             ; the bass: the chord's root, at the start of the bar...
-    lda #6
-    bne .bass
-.nobass
-    cmp #5                  ; ...and softly again before the next
-    bne .ticks
-    lda #3
-.bass
-    sta BVOL
-    lda STEP
-    lsr
-    lsr
-    lsr
-    tax
-    lda BASSF,x
-    sta BNOTE
-.ticks
-    lda STEP                ; the arpeggio note for this step
-    tax
-    lda ARPF,x
-    sta DTYPE
-    lda #3
-    sta DVOL
-.frame
-    lda FRAME
-    and #3
-    bne .nodecay
-    lda BVOL
-    beq .nodecay
-    dec BVOL
-.nodecay
-    lda FRAME
-    and #7
-    bne .d0
-    lda DVOL
-    beq .d0
-    dec DVOL
-.d0
-    lda SWCHB
-    and #$40
-    bne .quiet0
-    lda STATE
-    cmp #STATE_PLAY
-    bne .quiet0
-    lda #12                 ; channel 0: the bass
-    sta AUDC0
-    lda BNOTE
-    sta AUDF0
-    lda BVOL
-    sta AUDV0
-    jmp .ch1
-.quiet0
-    lda #0
-    sta AUDV0
-.ch1
-    lda SND                 ; channel 1: a sound effect...
-    beq .music
-    dec SND
-    beq .music
-    lda STATE
-    cmp #STATE_WON
-    bne .v
-    lda SND                 ; the clear: a rising run
-    lsr
-    lsr
-    eor #$0F
-    sta AUDF1
-.v
-    lda #5
-    sta AUDV1
-    rts
-.music
-    lda SWCHB
-    and #$40
-    bne .quiet1
-    lda STATE
-    cmp #STATE_PLAY
-    bne .quiet1
-    lda LOOSE
-    cmp TOTAL
-    bcs .quiet1             ; none home yet
-    asl
-    cmp TOTAL
-    beq .arp
-    bcc .arp                ; half home: the arpeggio
-    lda STEP                ; otherwise a tick on the off-beats
-    and #3
-    cmp #2
-    bne .quiet1
-    lda STEPT
-    cmp #9
-    bcc .quiet1
-    lda #8
-    sta AUDC1
-    lda #0
-    sta AUDF1
-    lda #1
-    sta AUDV1
-    rts
-.arp
-    lda #4
-    sta AUDC1
-    lda DTYPE
-    sta AUDF1
-    lda DVOL
-    sta AUDV1
-    rts
-.quiet1
-    lda #0
-    sta AUDV1
-    rts
-
-; the bass, one note a bar (AUDC 12): A3 23, F3 29, C4 19, G3 26
-BASSF   .byte 23, 29, 19, 26
-; the arpeggio, a step at a time (AUDC 4): A minor A5 C6 E6 C6, F F5 A5 C6 A5, C G5 C6 E6 C6, G D5 G5 B5 G5
-ARPF    .byte 17,14,11,14, 17,14,11,14
-        .byte 21,17,14,17, 21,17,14,17
-        .byte 19,14,11,14, 19,14,11,14
-        .byte 26,19,15,19, 26,19,15,19
-
-    SUBROUTINE
 FramePrep
     ; the animal: where, which way, what colour
     lda PCOL
@@ -877,6 +1127,7 @@ GetBits                     ; A = how many -> A
     SUBROUTINE
 ; the status line: the level number on the left (coloured by set), the moves on the right
 BuildStatus
+    sta HOT256              ; (it goes in the 256-byte RAM's bank 0)
     ldx CURSET
     lda SETCOL,x
     sta STATCOL
@@ -901,12 +1152,12 @@ BuildStatus
     sta RCNT
 .l1
     lda TMP
-    sta SB0,x
+    sta R256W+SB0,x
     ldy DG2
     lda FONT_HI,y
     ldy DG3
     ora FONT_LO,y
-    sta SB1,x
+    sta R256W+SB1,x
     inc DG2
     inc DG3
     dex
@@ -958,10 +1209,10 @@ BuildStatus
     lda FONT_HI,y
     ldy DG2
     ora FONT_LO,y
-    sta SB2,x
+    sta R256W+SB2,x
     ldy DG3
     lda FONT_PF2,y
-    sta SB3,x
+    sta R256W+SB3,x
     inc DG1
     inc DG2
     inc DG3
@@ -1515,9 +1766,9 @@ RowLoop
     sta CNT
 .sline
     sta WSYNC
-    lda SB0,y               ;  4
+    lda R256R+SB0,y               ;  4
     sta PF0                 ;  7
-    lda SB1,y               ; 11
+    lda R256R+SB1,y               ; 11
     sta PF1                 ; 14
     lda #0                  ; 16
     sta PF2                 ; 19
@@ -1526,11 +1777,11 @@ RowLoop
     nop
     nop                     ; 27
     sta PF0                 ; 30
-    lda SB2,y               ; 34
+    lda R256R+SB2,y               ; 34
     nop
     nop                     ; 38
     sta PF1                 ; 41
-    lda SB3,y               ; 45
+    lda R256R+SB3,y               ; 45
     nop
     nop                     ; 49
     sta PF2                 ; 52
@@ -1567,6 +1818,7 @@ RowLoop
 .nodirty
     bit HOT0+6
     jsr BuildStatus
+    bit HOT0+4
     jsr Sound
     sta HOTRAM
 .wait2
@@ -1671,6 +1923,7 @@ StartLoad
     dex
     bpl .z
     sta LPHASE
+    sta ASTAGE
     sta NSPOTS
     sta SPI
     bit HOT0+6

@@ -71,11 +71,21 @@ Finishing a level flashes the screen, plays a rising run and goes on to the next
 
 ## Sound
 
-Slow and quiet, filling in as acorns go home: one chord a bar (A minor, F, C, G).
+Each set has its own tune, in A minor: Microban in two parts (Am7 Fmaj7 Cmaj7 G, then Am G Fmaj7 E),
+Wild Wood the falling bass (Am G Fmaj7 E). It fills in as acorns go home:
 
-- **Channel 0:** a soft bass note at the start of each bar.
-- **Channel 1:** a soft tick on the off-beats once an acorn is home, and a gentle arpeggio of the chord
-  once half are home; and the sound effects (step, push, the clear).
+| Acorns home | Music |
+|---|---|
+| None | The bass: the root on the beat, the fifth halfway, now and then a note leading on |
+| One | Soft ticks on the off-beats, in the bass's quiet moments |
+| Half | A slow arpeggio, from the next bar |
+| Three quarters | A quicker arpeggio, from the next bar |
+
+The arpeggio echoes (the note again, then the note before it), skips a note now and then, and
+sometimes flicks in from a neighbouring note. The notes are the ones the 2600 can play in tune: its
+pitches are a clock divided by whole numbers, so F, for one, comes from the lower tone type.
+Channel 0 plays the bass and the ticks; channel 1 the arpeggio and the sound effects (step, push, the
+clear). The left difficulty switch at A turns the music off.
 
 ## Still to do
 
